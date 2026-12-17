@@ -1,0 +1,12 @@
+[project]
+name = "super-teacher-agent"
+version = "0.1.0"
+description = "A minimal, educational Super Teacher Agent built with PydanticAI."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic-ai-slim[openai]>=0.1.0",
+    "pypdf>=5.0.0",
+    "python-dotenv>=1.0.0",
+    "rich>=13.9.0",
+]
