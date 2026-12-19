@@ -1,5 +1,64 @@
-from fastapi import HTTPException
-FILENONAME = HTTPException(status_code=400, detail="文件名不能为空")
-FILENOTFOUND = HTTPException(status_code=404, detail="文件未找到")
-FILEEMPTY = HTTPException(status_code=400, detail="上传的文件不能为空")
-FILETOLARGE = HTTPException(status_code=413, detail="文件过大，最大支持 20MB")
+"""业务异常定义。"""
+
+from __future__ import annotations
+
+
+class AppError(Exception):
+    """业务异常基类。"""
+
+    default_message: str = "请求处理失败"
+    status_code: int = 400
+
+    def __init__(self, message: str = "") -> None:
+        self.message = message or self.default_message
+        super().__init__(self.message)
+
+
+class MaterialNoNameError(AppError):
+    """文件名为空。"""
+
+    default_message = "文件名不能为空"
+    status_code = 400
+
+
+class MaterialNotFoundError(AppError):
+    """文件未找到。"""
+
+    default_message = "文件未找到"
+    status_code = 404
+
+
+class MaterialEmptyError(AppError):
+    """文件内容为空。"""
+
+    default_message = "上传的文件不能为空"
+    status_code = 400
+
+
+class MaterialTooLargeError(AppError):
+    """文件大小超过上限。"""
+
+    default_message = "文件过大，最大支持 20MB"
+    status_code = 413
+
+
+class StudentNotFoundError(AppError):
+    """学生未找到。"""
+
+    default_message = "学生未找到"
+    status_code = 404
+
+
+class StudentNameEmptyError(AppError):
+    """学生姓名为空。"""
+
+    default_message = "学生姓名不能为空"
+    status_code = 400
+
+
+class StudentConflictError(AppError):
+    """学生存在关联数据，无法删除。"""
+
+    default_message = "该学生仍有关联的学习计划或进度，无法删除"
+    status_code = 409
+

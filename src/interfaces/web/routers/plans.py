@@ -1,4 +1,4 @@
-from interfaces.web.schemas.plan import ChatRequest
+from src.interfaces.web.schemas.plan import ChatRequest
 from fastapi import APIRouter
 
 

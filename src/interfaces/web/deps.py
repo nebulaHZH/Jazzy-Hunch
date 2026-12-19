@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from sqlmodel import Session
 
+from src.services.chat import ChatService
 from src.services.material import MaterialService
+from src.services.student import StudentService
 from src.storage.db import get_session
 from src.storage.file_storage import FileStorage
-from src.storage.repositories.file_repo import FileRepository
+from src.storage.repositories.file import FileRepository
+from src.storage.repositories.student import StudentRepository
 
 get_db = get_session
 
@@ -21,6 +24,31 @@ def get_file_storage() -> FileStorage:
 def get_file_repo(session: Session = Depends(get_session)) -> FileRepository:
     """获取绑定当前请求会话的 FileRepository。"""
     return FileRepository(session)
+
+
+def get_student_repo(session: Session = Depends(get_session)) -> StudentRepository:
+    """获取绑定当前请求会话的 StudentRepository。"""
+    return StudentRepository(session)
+
+
+def get_student_service(
+    student_repo: StudentRepository = Depends(get_student_repo),
+) -> StudentService:
+    """获取 StudentService 实例。"""
+    return StudentService(student_repo=student_repo)
+
+
+def get_teacher_agent(
+    request: Request,
+    file_repo: FileRepository = Depends(get_file_repo),
+    student_repo: StudentRepository = Depends(get_student_repo),
+) -> ChatService:
+    """从 app.state 获取全局私教 Agent 并包装为 ChatService。"""
+    return ChatService(
+        agent=request.app.state.teacher_agent,
+        file_repo=file_repo,
+        student_repo=student_repo,
+    )
 
 
 def get_material_service(
@@ -39,5 +67,8 @@ __all__ = [
     "get_db",
     "get_file_storage",
     "get_file_repo",
+    "get_student_repo",
+    "get_student_service",
+    "get_teacher_agent",
     "get_material_service",
 ]

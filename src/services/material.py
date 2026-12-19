@@ -5,26 +5,15 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from src.domain.models import Files
+from src.errors import (
+    MaterialEmptyError,
+    MaterialNoNameError,
+    MaterialTooLargeError,
+)
 from src.storage.file_storage import FileStorage
-from src.storage.repositories.file_repo import FileRepository
+from src.storage.repositories.file import FileRepository
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB
-
-
-class MaterialError(Exception):
-    """资料业务异常基类。"""
-
-
-class MaterialNoNameError(MaterialError):
-    """文件名为空。"""
-
-
-class MaterialEmptyError(MaterialError):
-    """文件内容为空。"""
-
-
-class MaterialTooLargeError(MaterialError):
-    """文件大小超过上限。"""
 
 
 class MaterialService:
@@ -44,13 +33,16 @@ class MaterialService:
         """校验并保存上传文件，写入元数据记录。"""
         clean_name = filename.strip()
         if not clean_name:
-            raise MaterialNoNameError("文件名不能为空")
+            raise MaterialNoNameError()
         if not raw_bytes:
-            raise MaterialEmptyError("上传的文件不能为空")
+            raise MaterialEmptyError()
         if len(raw_bytes) > self.max_upload_bytes:
-            raise MaterialTooLargeError("文件过大，最大支持 20MB")
+            raise MaterialTooLargeError()
 
+        # TODO：存文件，后面可以选择放在OSS
         saved_path = self.file_storage.save(clean_name, raw_bytes)
+
+        # 写进记录
         record = Files(
             name=clean_name,
             path=str(saved_path),

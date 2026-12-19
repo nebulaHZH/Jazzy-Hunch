@@ -109,3 +109,4 @@ class Files(SQLModel, table=True):
     path: str = Field(description="文件路径")
     size: int = Field(default=0, description="文件大小（字节）")
     created_at: str = Field(default="", description="创建时间")
+
