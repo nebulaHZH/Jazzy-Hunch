@@ -62,3 +62,10 @@ class StudentConflictError(AppError):
     default_message = "该学生仍有关联的学习计划或进度，无法删除"
     status_code = 409
 
+
+class OutlineGenerationError(AppError):
+    """AI 拆解资料骨架失败。"""
+
+    default_message = "生成知识骨架失败，请稍后重试"
+    status_code = 502
+

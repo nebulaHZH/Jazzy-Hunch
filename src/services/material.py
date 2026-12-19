@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
+from src.agent.outline import OUTLINE_MAX_CHARS, MaterialOutline
 from src.domain.models import Files
 from src.errors import (
     MaterialEmptyError,
     MaterialNoNameError,
     MaterialNotFoundError,
     MaterialTooLargeError,
+    OutlineGenerationError,
 )
 from src.storage.file_storage import FileStorage
 from src.storage.ingest import _extract_text
@@ -28,10 +31,12 @@ class MaterialService:
         file_repo: FileRepository,
         file_storage: FileStorage,
         max_upload_bytes: int = MAX_UPLOAD_BYTES,
+        outline_agent: Any | None = None,
     ) -> None:
         self.file_repo = file_repo
         self.file_storage = file_storage
         self.max_upload_bytes = max_upload_bytes
+        self.outline_agent = outline_agent
 
     def upload_material(self, filename: str, raw_bytes: bytes) -> Files:
         """校验并保存上传文件，写入元数据记录。"""
@@ -84,3 +89,31 @@ class MaterialService:
         if truncated:
             text = text[:MAX_CONTENT_PREVIEW_CHARS]
         return record, text, truncated
+
+    async def generate_outline(self, material_id: int) -> tuple[Files, MaterialOutline]:
+        """调用结构化 Agent 将资料拆解为 4~6 张初始画布卡片与连线。"""
+        if self.outline_agent is None:
+            raise OutlineGenerationError("知识骨架生成能力尚未初始化")
+
+        record, text, _ = self.get_material_content(material_id)
+        if not text.strip():
+            raise MaterialEmptyError(f"资料「{record.name}」没有可用于拆解的文本内容")
+
+        excerpt = text[:OUTLINE_MAX_CHARS]
+        prompt = f"资料文件名：{record.name}\n\n资料正文如下：\n{excerpt}"
+
+        try:
+            result = await self.outline_agent.run(prompt)
+        except Exception as exc:
+            raise OutlineGenerationError(f"AI 拆解资料失败：{exc}") from exc
+
+        outline: MaterialOutline = result.output
+        valid_keys = {c.key for c in outline.cards}
+        filtered_edges = [
+            edge
+            for edge in outline.edges
+            if edge.from_key in valid_keys
+            and edge.to_key in valid_keys
+            and edge.from_key != edge.to_key
+        ]
+        return record, MaterialOutline(cards=outline.cards[:6], edges=filtered_edges[:8])

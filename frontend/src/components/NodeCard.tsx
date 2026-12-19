@@ -2,17 +2,20 @@ import { useEffect, useRef, useState } from "react";
 import {
   Archive,
   ArrowUp,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
   FileText,
   GripVertical,
   Link2,
+  Maximize2,
   Pencil,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { humanizeToolName } from "../lib/api";
+import { renderInlineMarkdown } from "../lib/text";
 import type { CanvasNode, NodeStatus } from "../types/canvas";
 
 interface NodeCardProps {
@@ -22,6 +25,7 @@ interface NodeCardProps {
   isLinkMode: boolean;
   isLinkSelected: boolean;
   isHero: boolean;
+  isOutlining?: boolean;
   onMove: (id: string, x: number, y: number) => void;
   onDragEnd: (id: string) => void;
   onMeasure: (id: string, height: number) => void;
@@ -31,6 +35,9 @@ interface NodeCardProps {
   onDelete: (id: string) => void;
   onAskFromNode: (node: CanvasNode, prompt: string) => void;
   onLinkClick: (id: string) => void;
+  onFocusCard: (node: CanvasNode) => void;
+  onOpenMaterial?: (materialId: number) => void;
+  onOutlineMaterial?: (materialId: number, anchorNode: CanvasNode) => void;
 }
 
 const STATUS_META: Record<NodeStatus, { label: string; className: string }> = {
@@ -55,6 +62,7 @@ export function NodeCard({
   isLinkMode,
   isLinkSelected,
   isHero,
+  isOutlining,
   onMove,
   onDragEnd,
   onMeasure,
@@ -64,6 +72,9 @@ export function NodeCard({
   onDelete,
   onAskFromNode,
   onLinkClick,
+  onFocusCard,
+  onOpenMaterial,
+  onOutlineMaterial,
 }: NodeCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const dragState = useRef<{
@@ -232,6 +243,16 @@ export function NodeCard({
         </div>
 
         <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+          {!editing && node.kind !== "tutor" && (
+            <button
+              type="button"
+              onClick={() => onFocusCard(node)}
+              title="专注学这张卡"
+              className="p-1 rounded-full hover:bg-[#d9ebff] text-[#1b6fc2]"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          )}
           {!editing && (
             <button
               type="button"
@@ -311,11 +332,15 @@ export function NodeCard({
           </h3>
           <p
             onDoubleClick={() => setEditing(true)}
-            className={`text-[#3d4f60] whitespace-pre-wrap break-words select-text ${
+            className={`text-[#334659] whitespace-pre-wrap break-words select-text ${
               isHero ? "text-[14px] leading-relaxed" : "text-[13px] leading-relaxed"
             }`}
           >
-            {node.body || (node.streaming ? "正在酝酿灵感…" : "")}
+            {node.body
+              ? renderInlineMarkdown(node.body, [], node.id)
+              : node.streaming
+                ? "正在酝酿灵感…"
+                : ""}
             {node.streaming && (
               <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-[#1b6fc2]/70 rounded-xs align-middle animate-pulse" />
             )}
@@ -381,21 +406,27 @@ export function NodeCard({
         </div>
       )}
 
-      {/* 资料节点快捷操作 */}
+      {/* 资料节点快捷操作：打开旁注书精读 + AI 拆解成知识骨架 */}
       {node.kind === "material" && node.materialId !== undefined && !editing && (
-        <button
-          type="button"
-          onClick={() =>
-            onAskFromNode(
-              node,
-              `帮我用轻松的生活类比梳理一下这份资料的核心内容，并提出一个让我思考的小问题。`,
-            )
-          }
-          className="mt-3 w-full rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] text-white py-1.5 px-3 text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          让小灵拆解这份资料
-        </button>
+        <div className="mt-3 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenMaterial?.(node.materialId!)}
+            className="flex-1 rounded-full bg-white hover:bg-[#edf5ff] border border-[#cbd8e3] text-[#1b6fc2] py-1.5 px-2.5 text-[12px] font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            打开原文
+          </button>
+          <button
+            type="button"
+            disabled={isOutlining}
+            onClick={() => onOutlineMaterial?.(node.materialId!, node)}
+            className="flex-1 rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] disabled:bg-[#8db8e2] text-white py-1.5 px-2.5 text-[12px] font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            {isOutlining ? "拆解中…" : "AI 拆骨架"}
+          </button>
+        </div>
       )}
 
       {/* AI 追问卡片内联回复框 */}

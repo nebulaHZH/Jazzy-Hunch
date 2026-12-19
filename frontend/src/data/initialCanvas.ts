@@ -117,10 +117,8 @@ export function createEmptyBoard(title: string): CanvasBoard {
     title: title.trim() || "未命名画布",
     nodes: [],
     edges: [],
-    annotations: [],
     highlights: [],
     bookSourceKey: "board",
-    deckIndex: 0,
     pan: { x: 0, y: 0 },
     zoom: 1,
     updatedAt: new Date().toISOString(),
@@ -133,18 +131,6 @@ export function createDemoBoard(): CanvasBoard {
     title: "Python 闭包岛（示例）",
     nodes: INITIAL_NODES.map((n) => ({ ...n, tools: n.tools?.map((t) => ({ ...t })) })),
     edges: INITIAL_EDGES.map((e) => ({ ...e })),
-    annotations: [
-      {
-        id: "ann_demo_1",
-        sourceKey: "demo",
-        blockIndex: 3,
-        quote: "共享的自由变量 i 已经不再是创建时的值了",
-        kind: "quiz",
-        title: "小灵旁注 · 晚绑定直觉",
-        body: "把这 3 个 lambda 想象成 3 张写了同一个房间号的纸条——循环跑完，门牌号变成几了？",
-        createdAt: "示例批注",
-      },
-    ],
     highlights: [
       {
         id: "hl_demo_1",
@@ -155,7 +141,6 @@ export function createDemoBoard(): CanvasBoard {
       },
     ],
     bookSourceKey: "demo",
-    deckIndex: 1,
     pan: { x: 0, y: 0 },
     zoom: 1,
     isDemo: true,

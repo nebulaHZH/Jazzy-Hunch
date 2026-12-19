@@ -9,7 +9,10 @@ from src.interfaces.web.deps import get_material_service
 from src.interfaces.web.schemas.material import (
     MaterialContentResponse,
     MaterialListItem,
+    MaterialOutlineResponse,
     MaterialUploadResponse,
+    OutlineCardItem,
+    OutlineEdgeItem,
 )
 from src.services.material import MaterialService
 
@@ -50,6 +53,24 @@ async def get_material_content(
         size=record.size,
         content=text,
         truncated=truncated,
+    )
+
+
+@router.post("/{material_id}/outline", response_model=MaterialOutlineResponse)
+async def generate_material_outline(
+    material_id: int,
+    service: MaterialService = Depends(get_material_service),
+) -> MaterialOutlineResponse:
+    """将指定资料自动拆解为 4~6 张初始画布知识卡片与连线。"""
+    record, outline = await service.generate_outline(material_id)
+    if record.id is None:
+        raise RuntimeError("数据库未返回文件 ID")
+
+    return MaterialOutlineResponse(
+        material_id=record.id,
+        filename=record.name,
+        cards=[OutlineCardItem(**card.model_dump()) for card in outline.cards],
+        edges=[OutlineEdgeItem(**edge.model_dump()) for edge in outline.edges],
     )
 
 

@@ -11,7 +11,6 @@ import {
   LocateFixed,
   MessageSquarePlus,
   Minus,
-  Network,
   Plus,
   ReceiptText,
   Sparkles,
@@ -19,35 +18,42 @@ import {
   Upload,
 } from "lucide-react";
 import { CanvasEdges } from "./components/CanvasEdges";
-import { CardDeckView, type DeckFeedback } from "./components/CardDeckView";
 import { Drawers } from "./components/Drawers";
-import { MarginBookView } from "./components/MarginBookView";
+import { FocusCardOverlay, type FocusFeedback } from "./components/FocusCardOverlay";
+import { MarginBookDrawer } from "./components/MarginBookDrawer";
 import { NodeCard } from "./components/NodeCard";
 import { createDemoBoard, createEmptyBoard } from "./data/initialCanvas";
 import {
   createStudent,
   deleteStudent,
   formatBytes,
+  generateMaterialOutline,
   listMaterials,
   listStudents,
   streamChat,
   uploadMaterial,
 } from "./lib/api";
+import {
+  computeOutlinePositions,
+  computePanToReveal,
+  estimateNodeHeight,
+  findOpenSlot,
+} from "./lib/layout";
+import { extractPlainTitle } from "./lib/text";
 import type {
   ActiveDrawer,
   CanvasBoard,
   CanvasEdge,
   CanvasNode,
   DockMode,
-  MarginAnnotation,
   NodeStatus,
   Student,
   ToolTraceItem,
   UploadedMaterial,
-  WorkspaceView,
 } from "./types/canvas";
 
-const WORKSPACE_STORAGE_KEY = "jazzy_hunch_workspace_v2";
+const WORKSPACE_STORAGE_KEY = "jazzy_hunch_workspace_v3";
+const PREV_STORAGE_KEY = "jazzy_hunch_workspace_v2";
 const LEGACY_STORAGE_KEY = "jazzy_hunch_canvas_v1";
 
 const DEMO_STUDENT: Student = {
@@ -75,7 +81,6 @@ function normalizeBoard(raw: Partial<CanvasBoard> & Pick<CanvasBoard, "id" | "ti
     title: raw.title,
     nodes: Array.isArray(raw.nodes) ? raw.nodes : [],
     edges: Array.isArray(raw.edges) ? raw.edges : [],
-    annotations: Array.isArray(raw.annotations) ? raw.annotations : [],
     highlights: Array.isArray(raw.highlights) ? raw.highlights : [],
     bookSourceKey:
       typeof raw.bookSourceKey === "string"
@@ -83,7 +88,6 @@ function normalizeBoard(raw: Partial<CanvasBoard> & Pick<CanvasBoard, "id" | "ti
         : raw.isDemo
           ? "demo"
           : "board",
-    deckIndex: typeof raw.deckIndex === "number" ? Math.max(0, raw.deckIndex) : 0,
     pan:
       raw.pan && typeof raw.pan.x === "number" && typeof raw.pan.y === "number"
         ? raw.pan
@@ -96,8 +100,9 @@ function normalizeBoard(raw: Partial<CanvasBoard> & Pick<CanvasBoard, "id" | "ti
 
 function loadInitialWorkspace(): SavedWorkspace {
   try {
-    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    if (raw) {
+    for (const key of [WORKSPACE_STORAGE_KEY, PREV_STORAGE_KEY]) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
       const parsed = JSON.parse(raw) as {
         boards?: Partial<CanvasBoard>[];
         activeBoardId?: string;
@@ -123,7 +128,6 @@ function loadInitialWorkspace(): SavedWorkspace {
       }
     }
 
-    // 兼容迁移旧版单画布本地存档
     const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
     if (legacyRaw) {
       const legacy = JSON.parse(legacyRaw) as {
@@ -143,15 +147,11 @@ function loadInitialWorkspace(): SavedWorkspace {
       }
     }
   } catch {
-    // 忽略异常存档，回退至空白画布
+    // 忽略异常存档
   }
 
   const first = createEmptyBoard("我的第一块画布");
-  return {
-    boards: [first],
-    activeBoardId: first.id,
-    materials: [],
-  };
+  return { boards: [first], activeBoardId: first.id, materials: [] };
 }
 
 function getGapDistance(
@@ -159,18 +159,15 @@ function getGapDistance(
   b: CanvasNode,
   heights: Record<string, number>,
 ): { gap: number; midX: number; midY: number } {
-  const ha = heights[a.id] ?? 140;
-  const hb = heights[b.id] ?? 140;
+  const ha = heights[a.id] ?? estimateNodeHeight(a);
+  const hb = heights[b.id] ?? estimateNodeHeight(b);
   const dx = Math.max(0, Math.max(a.x, b.x) - Math.min(a.x + a.width, b.x + b.width));
   const dy = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + ha, b.y + hb));
-  const gap = Math.hypot(dx, dy);
-  const midX = (a.x + a.width / 2 + (b.x + b.width / 2)) / 2;
-  const midY = (a.y + ha / 2 + (b.y + hb / 2)) / 2;
-  return { gap, midX, midY };
-}
-
-function nowLabel(): string {
-  return new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  return {
+    gap: Math.hypot(dx, dy),
+    midX: (a.x + a.width / 2 + (b.x + b.width / 2)) / 2,
+    midY: (a.y + ha / 2 + (b.y + hb / 2)) / 2,
+  };
 }
 
 export default function App() {
@@ -180,8 +177,10 @@ export default function App() {
   const [materials, setMaterials] = useState<UploadedMaterial[]>(initialWorkspace.materials);
   const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
 
-  const [view, setView] = useState<WorkspaceView>("canvas");
-  const [deckFeedbackMap, setDeckFeedbackMap] = useState<Record<string, DeckFeedback>>({});
+  const [bookOpen, setBookOpen] = useState(false);
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [focusFeedbackMap, setFocusFeedbackMap] = useState<Record<string, FocusFeedback>>({});
+  const [outliningMaterialId, setOutliningMaterialId] = useState<number | null>(null);
 
   const [students, setStudents] = useState<Student[]>([]);
   const [currentStudent, setCurrentStudent] = useState<Student | null>(null);
@@ -213,11 +212,12 @@ export default function App() {
   const edges = activeBoard.edges;
   const pan = activeBoard.pan;
   const zoom = activeBoard.zoom;
+  const leftInset = bookOpen ? Math.min(480, window.innerWidth - 40) : 0;
 
   const showToast = useCallback((text: string, tone: "info" | "error" | "ok" = "info") => {
     setToast({ text, tone });
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 3600);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3800);
   }, []);
 
   const updateBoard = useCallback(
@@ -227,7 +227,7 @@ export default function App() {
     [],
   );
 
-  // 延迟保存多画布工作区到 localStorage
+  // 延迟保存多画布工作区
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
@@ -240,7 +240,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [boards, activeBoardId, materials]);
 
-  // 同步后端学生列表与资料库列表
+  // 同步后端学生与资料库
   const syncBackend = useCallback(async () => {
     try {
       const list = await listStudents();
@@ -261,7 +261,7 @@ export default function App() {
       const serverMaterials = await listMaterials();
       setMaterials(serverMaterials);
     } catch {
-      // 保留本地已有列表，避免旧版后端未实现 GET /api/materials 时清空界面
+      // 保留本地已有列表
     }
   }, []);
 
@@ -269,7 +269,6 @@ export default function App() {
     void syncBackend();
   }, [syncBackend]);
 
-  // 提问前确认已创建真实学生档案
   const ensureStudentReady = useCallback((): Student | null => {
     if (backendOnline && !currentStudent) {
       setActiveDrawer("students");
@@ -279,7 +278,6 @@ export default function App() {
     return currentStudent ?? DEMO_STUDENT;
   }, [backendOnline, currentStudent, showToast]);
 
-  // 复用统一的 SSE 流式消费器（画布卡片、旁注书批注、卡牌台教练共用）
   const runAgentStream = useCallback(
     async (params: {
       prompt: string;
@@ -342,11 +340,12 @@ export default function App() {
     [backendOnline, showToast],
   );
 
-  // 画布增删改切
+  // 多画布切换与管理
   const handleSelectBoard = useCallback((id: string) => {
     setActiveBoardId(id);
     setLinkSourceId(null);
     setDockMode("canvas");
+    setFocusedNodeId(null);
   }, []);
 
   const handleCreateBoard = useCallback(
@@ -358,8 +357,8 @@ export default function App() {
       setActiveDrawer(null);
       setDockMode("canvas");
       setLinkSourceId(null);
-      setView("canvas");
-      showToast(`已新建空白画布「${next.title}」`, "ok");
+      setFocusedNodeId(null);
+      showToast(`已新建主题画布「${next.title}」`, "ok");
     },
     [boards.length, showToast],
   );
@@ -381,11 +380,10 @@ export default function App() {
           setActiveBoardId(fresh.id);
           return [fresh];
         }
-        if (id === activeBoardId) {
-          setActiveBoardId(remaining[0].id);
-        }
+        if (id === activeBoardId) setActiveBoardId(remaining[0].id);
         return remaining;
       });
+      setFocusedNodeId(null);
       showToast("已删除画布", "info");
     },
     [activeBoardId, showToast],
@@ -403,7 +401,7 @@ export default function App() {
     setActiveBoardId(demo.id);
     setDockMode("canvas");
     setLinkSourceId(null);
-    showToast("已载入示例画布，可在「画布 / 旁注书 / 卡牌台」间切换体验", "ok");
+    showToast("已载入示例画布：点「阅读原文」边读边贴，点卡片右上角可专注闯关", "ok");
   }, [boards, showToast]);
 
   const handleMeasure = useCallback((id: string, height: number) => {
@@ -437,28 +435,26 @@ export default function App() {
     [routeNodes],
   );
 
-  // 计算磁吸配对：拖动时吸附最近卡片；静止时仅在示例画布展示 lambda ↔ 循环变量 i
+  // 磁吸连线配对
   const magnetPair = useMemo(() => {
     const candidates = visibleNodes.filter((n) => n.kind !== "tutor");
     let best: { a: CanvasNode; b: CanvasNode; gap: number; midX: number; midY: number } | null = null;
+    const pairs: [CanvasNode, CanvasNode][] = [];
 
-    const pairsToCheck: [CanvasNode, CanvasNode][] = [];
     if (draggingNodeId) {
       const dragging = candidates.find((n) => n.id === draggingNodeId);
       if (dragging) {
         for (const other of candidates) {
-          if (other.id !== dragging.id) pairsToCheck.push([dragging, other]);
+          if (other.id !== dragging.id) pairs.push([dragging, other]);
         }
       }
     } else if (activeBoard.isDemo) {
       const lambdaNode = candidates.find((n) => n.id === "node_lambda");
       const loopNode = candidates.find((n) => n.id === "node_loop_i");
-      if (lambdaNode && loopNode) {
-        pairsToCheck.push([lambdaNode, loopNode]);
-      }
+      if (lambdaNode && loopNode) pairs.push([lambdaNode, loopNode]);
     }
 
-    for (const [a, b] of pairsToCheck) {
+    for (const [a, b] of pairs) {
       const alreadyLinked = edges.some(
         (e) => (e.from === a.id && e.to === b.id) || (e.from === b.id && e.to === a.id),
       );
@@ -472,34 +468,50 @@ export default function App() {
     return best;
   }, [visibleNodes, edges, draggingNodeId, nodeHeights, activeBoard.isDemo]);
 
-  // 画布：生成并流式填充回应节点
+  // 自动避让并平滑移入可见区的新建回应卡
   const spawnTutorStream = useCallback(
-    async (
-      sourceIds: string[],
-      title: string,
-      prompt: string,
-      anchorX: number,
-      anchorY: number,
-      materialIds: number[] = [],
-    ) => {
+    async (params: {
+      sourceIds: string[];
+      title: string;
+      prompt: string;
+      preferredX: number;
+      preferredY: number;
+      materialIds?: number[];
+      sourceKey?: string;
+      sourceBlockIndex?: number;
+    }) => {
       const student = ensureStudentReady();
       if (!student) return;
 
       const targetBoardId = activeBoard.id;
       const newId = `tutor_${Date.now()}`;
+      const width = 336;
+      const estHeight = 210;
+      const slot = findOpenSlot({
+        nodes: activeBoard.nodes,
+        heights: nodeHeights,
+        width,
+        height: estHeight,
+        preferredX: params.preferredX,
+        preferredY: params.preferredY,
+        minY: 88,
+      });
+
       const newNode: CanvasNode = {
         id: newId,
         kind: "tutor",
-        title,
+        title: params.title,
         body: "",
         status: "active",
-        x: Math.round(anchorX),
-        y: Math.round(anchorY),
-        width: 344,
+        x: slot.x,
+        y: slot.y,
+        width,
+        sourceKey: params.sourceKey,
+        sourceBlockIndex: params.sourceBlockIndex,
         streaming: true,
         tools: [],
       };
-      const newEdges: CanvasEdge[] = sourceIds.map((srcId, i) => ({
+      const newEdges: CanvasEdge[] = params.sourceIds.map((srcId, i) => ({
         id: `e_${srcId}_${newId}_${i}`,
         from: srcId,
         to: newId,
@@ -511,12 +523,21 @@ export default function App() {
         updatedAt: new Date().toISOString(),
         nodes: [...b.nodes, newNode],
         edges: [...b.edges, ...newEdges],
+        pan: computePanToReveal({
+          x: slot.x,
+          y: slot.y,
+          width,
+          height: estHeight,
+          zoom: b.zoom,
+          pan: b.pan,
+          leftInset,
+        }),
       }));
 
       await runAgentStream({
-        prompt,
+        prompt: params.prompt,
         student,
-        materialIds,
+        materialIds: params.materialIds,
         onToolCall: (item) =>
           updateBoard(targetBoardId, (b) => ({
             ...b,
@@ -557,227 +578,211 @@ export default function App() {
           })),
       });
     },
-    [activeBoard.id, ensureStudentReady, runAgentStream, updateBoard],
+    [activeBoard.id, activeBoard.nodes, ensureStudentReady, leftInset, nodeHeights, runAgentStream, updateBoard],
   );
 
-  // 旁注书：生成或追问页边批注
-  const streamMarginAnnotation = useCallback(
-    async (params: {
-      sourceKey: string;
-      blockIndex: number;
-      quote: string;
-      kind: "question" | "quiz";
-      title: string;
-      prompt: string;
-      materialId?: number;
-    }) => {
-      const student = ensureStudentReady();
-      if (!student) return;
-
-      const targetBoardId = activeBoard.id;
-      const annId = `ann_${Date.now()}`;
-      const newAnn: MarginAnnotation = {
-        id: annId,
-        sourceKey: params.sourceKey,
-        blockIndex: params.blockIndex,
-        quote: params.quote,
-        kind: params.kind,
-        title: params.title,
-        body: "",
-        streaming: true,
-        tools: [],
-        createdAt: nowLabel(),
-      };
-
-      updateBoard(targetBoardId, (b) => ({
-        ...b,
-        updatedAt: new Date().toISOString(),
-        annotations: [newAnn, ...b.annotations],
-      }));
-
-      await runAgentStream({
-        prompt: params.prompt,
-        student,
-        materialIds: params.materialId !== undefined ? [params.materialId] : [],
-        onToolCall: (item) =>
-          updateBoard(targetBoardId, (b) => ({
-            ...b,
-            annotations: b.annotations.map((a) =>
-              a.id === annId ? { ...a, tools: [...(a.tools ?? []), item] } : a,
-            ),
-          })),
-        onToolResult: (toolCallId, status, content) =>
-          updateBoard(targetBoardId, (b) => ({
-            ...b,
-            annotations: b.annotations.map((a) =>
-              a.id === annId
-                ? {
-                    ...a,
-                    tools: (a.tools ?? []).map((t) =>
-                      t.tool_call_id === toolCallId ? { ...t, status, content } : t,
-                    ),
-                  }
-                : a,
-            ),
-          })),
-        onTextDelta: (delta) =>
-          updateBoard(targetBoardId, (b) => ({
-            ...b,
-            annotations: b.annotations.map((a) =>
-              a.id === annId ? { ...a, body: a.body + delta } : a,
-            ),
-          })),
-        onFail: (message) =>
-          updateBoard(targetBoardId, (b) => ({
-            ...b,
-            annotations: b.annotations.map((a) =>
-              a.id === annId ? { ...a, body: a.body || message, streaming: false } : a,
-            ),
-          })),
-        onFinish: () =>
-          updateBoard(targetBoardId, (b) => ({
-            ...b,
-            annotations: b.annotations.map((a) =>
-              a.id === annId ? { ...a, streaming: false } : a,
-            ),
-          })),
-      });
-    },
-    [activeBoard.id, ensureStudentReady, runAgentStream, updateBoard],
-  );
-
-  const handleAskMargin = useCallback(
+  // 从左侧「活页旁注书」直接把摘录 / 讲解 / 出题落到右侧画布空位
+  const handleSpawnFromBook = useCallback(
     (params: {
       sourceKey: string;
       blockIndex: number;
       quote: string;
-      kind: "question" | "quiz";
-      materialId?: number;
-    }) => {
-      const prompt =
-        params.kind === "quiz"
-          ? `围绕下面这段原文，给我出一道能检验是否真懂的小题（先只出题和一点点提示，不要直接给答案）：\n\n“${params.quote}”`
-          : `请用生活类比帮我把下面这段话讲透，并点出最容易踩的坑：\n\n“${params.quote}”`;
-      void streamMarginAnnotation({
-        ...params,
-        title: params.kind === "quiz" ? "随堂小测" : "小灵旁注",
-        prompt,
-      });
-    },
-    [streamMarginAnnotation],
-  );
-
-  const handleReplyAnnotation = useCallback(
-    (ann: MarginAnnotation, replyText: string, materialId?: number) => {
-      const prompt = [
-        `刚才的原文摘录是：“${ann.quote}”`,
-        `之前的批注是：${ann.body}`,
-        `现在学生的回答/追问是：${replyText}`,
-        `请给出鼓励且精准的反馈，并指出还差哪一小步。`,
-      ].join("\n\n");
-      void streamMarginAnnotation({
-        sourceKey: ann.sourceKey,
-        blockIndex: ann.blockIndex,
-        quote: ann.quote,
-        kind: "question",
-        title: "批改与追问",
-        prompt,
-        materialId,
-      });
-    },
-    [streamMarginAnnotation],
-  );
-
-  const handleAddHighlight = useCallback(
-    (sourceKey: string, blockIndex: number, text: string) => {
-      const clean = text.trim();
-      if (!clean) return;
-      updateBoard(activeBoard.id, (b) => {
-        if (
-          b.highlights.some(
-            (h) => h.sourceKey === sourceKey && h.blockIndex === blockIndex && h.text === clean,
-          )
-        ) {
-          return b;
-        }
-        return {
-          ...b,
-          highlights: [
-            ...b.highlights,
-            {
-              id: `hl_${Date.now()}`,
-              sourceKey,
-              blockIndex,
-              text: clean,
-              color: "blue",
-            },
-          ],
-        };
-      });
-      showToast("已涂上高光", "ok");
-    },
-    [activeBoard.id, showToast, updateBoard],
-  );
-
-  const handleRemoveHighlight = useCallback(
-    (id: string) => {
-      updateBoard(activeBoard.id, (b) => ({
-        ...b,
-        highlights: b.highlights.filter((h) => h.id !== id),
-      }));
-    },
-    [activeBoard.id, updateBoard],
-  );
-
-  const handleDeleteAnnotation = useCallback(
-    (id: string) => {
-      updateBoard(activeBoard.id, (b) => ({
-        ...b,
-        annotations: b.annotations.filter((a) => a.id !== id),
-      }));
-    },
-    [activeBoard.id, updateBoard],
-  );
-
-  const handlePinToCanvas = useCallback(
-    (payload: {
-      title: string;
-      body: string;
+      action: "ask" | "quiz" | "pin";
+      title?: string;
       code?: string;
-      annotationId?: string;
       materialId?: number;
     }) => {
-      const newId = `pin_${Date.now()}`;
-      const count = activeBoard.nodes.length;
-      const node: CanvasNode = {
-        id: newId,
-        kind: payload.annotationId ? "concept" : "note",
-        title: payload.title,
-        body: payload.body,
-        code: payload.code,
-        tag: payload.annotationId ? "来自旁注书" : "原文摘录",
-        status: "active",
-        x: Math.round(120 + (count % 4) * 56),
-        y: Math.round(120 + (count % 3) * 64),
-        width: 280,
-        materialId: payload.materialId,
-      };
-      updateBoard(activeBoard.id, (b) => ({
-        ...b,
-        updatedAt: new Date().toISOString(),
-        nodes: [...b.nodes, node],
-        annotations: payload.annotationId
-          ? b.annotations.map((a) =>
-              a.id === payload.annotationId ? { ...a, pinnedNodeId: newId } : a,
-            )
-          : b.annotations,
-      }));
-      showToast("已钉回当前画布，切到「画布」或「卡牌台」即可使用", "ok");
+      const preferredX = (leftInset + 48 - pan.x) / zoom;
+      const preferredY = (112 - pan.y) / zoom;
+      const matNode =
+        params.materialId !== undefined
+          ? activeBoard.nodes.find((n) => !n.archived && n.materialId === params.materialId)
+          : undefined;
+
+      if (params.action === "pin") {
+        const width = 286;
+        const body = params.quote.trim();
+        const estHeight = estimateNodeHeight({ body, code: params.code });
+        const slot = findOpenSlot({
+          nodes: activeBoard.nodes,
+          heights: nodeHeights,
+          width,
+          height: estHeight,
+          preferredX,
+          preferredY,
+          minY: 88,
+        });
+        const newId = `pin_${Date.now()}`;
+        const node: CanvasNode = {
+          id: newId,
+          kind: "note",
+          title: params.title || extractPlainTitle(body, 14),
+          body,
+          code: params.code,
+          tag: "旁注摘录",
+          status: "active",
+          x: slot.x,
+          y: slot.y,
+          width,
+          materialId: params.materialId,
+          sourceKey: params.sourceKey,
+          sourceBlockIndex: params.blockIndex,
+        };
+        updateBoard(activeBoard.id, (b) => ({
+          ...b,
+          updatedAt: new Date().toISOString(),
+          nodes: [...b.nodes, node],
+          edges: matNode
+            ? [
+                ...b.edges,
+                {
+                  id: `e_${matNode.id}_${newId}`,
+                  from: matNode.id,
+                  to: newId,
+                  style: "dashed",
+                },
+              ]
+            : b.edges,
+          pan: computePanToReveal({
+            x: slot.x,
+            y: slot.y,
+            width,
+            height: estHeight,
+            zoom: b.zoom,
+            pan: b.pan,
+            leftInset,
+          }),
+        }));
+        showToast("已贴到画布空白处", "ok");
+        return;
+      }
+
+      const shortTitle =
+        params.action === "quiz"
+          ? `随堂小测 · ${extractPlainTitle(params.quote, 8)}`
+          : `讲解 · ${extractPlainTitle(params.quote, 10)}`;
+      const prompt =
+        params.action === "quiz"
+          ? `围绕下面这段原文，给我出一道能检验是否真懂的小题（先只出题和一点点提示，不要直接给答案）：\n\n“${params.quote}”`
+          : `请用生活类比把下面这段话讲透，并点出最容易踩的坑（控制在 160 字内）：\n\n“${params.quote}”`;
+
+      void spawnTutorStream({
+        sourceIds: matNode ? [matNode.id] : [],
+        title: shortTitle,
+        prompt,
+        preferredX,
+        preferredY,
+        materialIds: params.materialId !== undefined ? [params.materialId] : [],
+        sourceKey: params.sourceKey,
+        sourceBlockIndex: params.blockIndex,
+      });
     },
-    [activeBoard.id, activeBoard.nodes.length, showToast, updateBoard],
+    [activeBoard.id, activeBoard.nodes, leftInset, nodeHeights, pan.x, pan.y, showToast, spawnTutorStream, updateBoard, zoom],
   );
 
-  // 卡牌台：再讲浅一点 / 费曼交卷批改
+  // AI 拆解资料为 4~6 张排好不重叠的骨架卡片 + 关联边
+  const handleOutlineMaterial = useCallback(
+    async (materialId: number, anchorNode?: CanvasNode) => {
+      const targetBoardId = activeBoard.id;
+      setOutliningMaterialId(materialId);
+      showToast("小灵正在把资料拆成知识骨架，请稍候…", "info");
+
+      try {
+        const outline = await generateMaterialOutline(materialId);
+        if (outline.cards.length === 0) {
+          showToast("未能从资料中提取出有效要点", "error");
+          return;
+        }
+
+        const stamp = Date.now();
+        const anchorX = anchorNode
+          ? anchorNode.x + anchorNode.width + 64
+          : Math.round((leftInset + 48 - pan.x) / zoom);
+        const anchorY = anchorNode ? anchorNode.y : Math.round((104 - pan.y) / zoom);
+
+        updateBoard(targetBoardId, (b) => {
+          const positions = computeOutlinePositions({
+            existingNodes: b.nodes,
+            heights: nodeHeights,
+            cards: outline.cards,
+            anchorX,
+            anchorY,
+          });
+          const keyToId = new Map<string, string>();
+          const newNodes: CanvasNode[] = outline.cards.map((card, idx) => {
+            const id = `sk_${materialId}_${stamp}_${idx}`;
+            keyToId.set(card.key, id);
+            return {
+              id,
+              kind: card.kind,
+              title: extractPlainTitle(card.title, 16),
+              body: card.body,
+              code: card.code || undefined,
+              tag: card.tag || (card.kind === "tutor" ? "开场追问" : "AI 骨架"),
+              status: card.kind === "tutor" ? "active" : "draft",
+              x: positions[idx].x,
+              y: positions[idx].y,
+              width: card.kind === "tutor" ? 320 : 284,
+              materialId,
+              sourceKey: `mat:${materialId}`,
+            };
+          });
+
+          const newEdges: CanvasEdge[] = [];
+          const matNode =
+            anchorNode ?? b.nodes.find((n) => !n.archived && n.materialId === materialId);
+          if (matNode && newNodes[0]) {
+            newEdges.push({
+              id: `e_${matNode.id}_${newNodes[0].id}`,
+              from: matNode.id,
+              to: newNodes[0].id,
+              style: "solid",
+            });
+          }
+          for (const edge of outline.edges) {
+            const from = keyToId.get(edge.from_key);
+            const to = keyToId.get(edge.to_key);
+            if (!from || !to) continue;
+            newEdges.push({
+              id: `e_${from}_${to}_${stamp}`,
+              from,
+              to,
+              style: edge.style,
+            });
+          }
+
+          const first = newNodes[0];
+          return {
+            ...b,
+            updatedAt: new Date().toISOString(),
+            nodes: [...b.nodes, ...newNodes],
+            edges: [...b.edges, ...newEdges],
+            pan: first
+              ? computePanToReveal({
+                  x: first.x,
+                  y: first.y,
+                  width: Math.min(720, 620),
+                  height: 360,
+                  zoom: b.zoom,
+                  pan: b.pan,
+                  leftInset,
+                })
+              : b.pan,
+          };
+        });
+
+        showToast(`已生成 ${outline.cards.length} 张知识骨架卡，可自由删改或点开闯关`, "ok");
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(`自动拆骨架失败：${msg}`, "error");
+      } finally {
+        setOutliningMaterialId(null);
+      }
+    },
+    [activeBoard.id, leftInset, nodeHeights, pan.x, pan.y, showToast, updateBoard, zoom],
+  );
+
+  // 专注闯关大卡：再讲浅一点 / 费曼交卷批改
   const handleRequestCardCoach = useCallback(
     async (node: CanvasNode, mode: "simplify" | "check", answerText?: string) => {
       const student = ensureStudentReady();
@@ -788,11 +793,15 @@ export default function App() {
         mode === "simplify"
           ? `我在学知识卡「${node.title}」（内容：${node.body}${node.code ? `\n代码：\n${node.code}` : ""}），感觉还是有点抽象。请用更简单有趣的生活比喻重新讲一遍，控制在 150 字左右。`
           : `围绕知识卡「${node.title}」（内容：${node.body}），我用自己的话复述如下：\n\n“${answerText}”\n\n请像温暖的私教一样批改：我讲对了什么？哪里漏了或容易误解？`;
-      const promptLabel = mode === "simplify" ? "更浅显的类比" : "小灵批改反馈";
 
-      setDeckFeedbackMap((prev) => ({
+      setFocusFeedbackMap((prev) => ({
         ...prev,
-        [cardId]: { body: "", streaming: true, tools: [], promptLabel },
+        [cardId]: {
+          body: "",
+          streaming: true,
+          tools: [],
+          promptLabel: mode === "simplify" ? "更浅显的类比" : "小灵批改反馈",
+        },
       }));
 
       await runAgentStream({
@@ -800,45 +809,41 @@ export default function App() {
         student,
         materialIds: node.materialId !== undefined ? [node.materialId] : [],
         onToolCall: (item) =>
-          setDeckFeedbackMap((prev) => {
+          setFocusFeedbackMap((prev) => {
             const cur = prev[cardId];
-            if (!cur) return prev;
-            return { ...prev, [cardId]: { ...cur, tools: [...cur.tools, item] } };
+            return cur ? { ...prev, [cardId]: { ...cur, tools: [...cur.tools, item] } } : prev;
           }),
         onToolResult: (toolCallId, status, content) =>
-          setDeckFeedbackMap((prev) => {
+          setFocusFeedbackMap((prev) => {
             const cur = prev[cardId];
-            if (!cur) return prev;
-            return {
-              ...prev,
-              [cardId]: {
-                ...cur,
-                tools: cur.tools.map((t) =>
-                  t.tool_call_id === toolCallId ? { ...t, status, content } : t,
-                ),
-              },
-            };
+            return cur
+              ? {
+                  ...prev,
+                  [cardId]: {
+                    ...cur,
+                    tools: cur.tools.map((t) =>
+                      t.tool_call_id === toolCallId ? { ...t, status, content } : t,
+                    ),
+                  },
+                }
+              : prev;
           }),
         onTextDelta: (delta) =>
-          setDeckFeedbackMap((prev) => {
+          setFocusFeedbackMap((prev) => {
             const cur = prev[cardId];
-            if (!cur) return prev;
-            return { ...prev, [cardId]: { ...cur, body: cur.body + delta } };
+            return cur ? { ...prev, [cardId]: { ...cur, body: cur.body + delta } } : prev;
           }),
         onFail: (message) =>
-          setDeckFeedbackMap((prev) => {
+          setFocusFeedbackMap((prev) => {
             const cur = prev[cardId];
-            if (!cur) return prev;
-            return {
-              ...prev,
-              [cardId]: { ...cur, body: cur.body || message, streaming: false },
-            };
+            return cur
+              ? { ...prev, [cardId]: { ...cur, body: cur.body || message, streaming: false } }
+              : prev;
           }),
         onFinish: () =>
-          setDeckFeedbackMap((prev) => {
+          setFocusFeedbackMap((prev) => {
             const cur = prev[cardId];
-            if (!cur) return prev;
-            return { ...prev, [cardId]: { ...cur, streaming: false } };
+            return cur ? { ...prev, [cardId]: { ...cur, streaming: false } } : prev;
           }),
       });
     },
@@ -863,26 +868,16 @@ export default function App() {
           { id: `e_pair_${a.id}_${b.id}_${Date.now()}`, from: a.id, to: b.id, style: "solid" },
         ],
       }));
-      const targetX = midX - 172;
-      const targetY = midY + 95;
-      void spawnTutorStream(
-        [a.id, b.id],
-        `${a.title} × ${b.title}`,
+      void spawnTutorStream({
+        sourceIds: [a.id, b.id],
+        title: `${a.title} × ${b.title}`,
         prompt,
-        targetX,
-        targetY,
-        matIds,
-      );
-      const screenBottom = (targetY + 250) * zoom + pan.y;
-      const safeLimit = window.innerHeight - 96;
-      if (screenBottom > safeLimit) {
-        updateBoard(activeBoard.id, (board) => ({
-          ...board,
-          pan: { ...board.pan, y: Math.round(board.pan.y - (screenBottom - safeLimit)) },
-        }));
-      }
+        preferredX: midX - 168,
+        preferredY: midY + 95,
+        materialIds: matIds,
+      });
     },
-    [activeBoard.id, ensureStudentReady, pan.y, spawnTutorStream, updateBoard, zoom],
+    [activeBoard.id, ensureStudentReady, spawnTutorStream, updateBoard],
   );
 
   const handleAskFromNode = useCallback(
@@ -892,15 +887,14 @@ export default function App() {
         userReply,
         `请像有温度的真人私教一样回应，并用费曼追问检验理解。`,
       ].join("\n\n");
-      const matIds = node.materialId !== undefined ? [node.materialId] : [];
-      void spawnTutorStream(
-        [node.id],
-        "小灵追问",
+      void spawnTutorStream({
+        sourceIds: [node.id],
+        title: "小灵追问",
         prompt,
-        node.x + node.width + 72,
-        node.y + 18,
-        matIds,
-      );
+        preferredX: node.x + node.width + 64,
+        preferredY: node.y,
+        materialIds: node.materialId !== undefined ? [node.materialId] : [],
+      });
     },
     [spawnTutorStream],
   );
@@ -911,17 +905,20 @@ export default function App() {
       if (!trimmed) return;
       if (!ensureStudentReady()) return;
 
-      const offset = (visibleNodes.length % 4) * 28;
-      const centerX = (window.innerWidth / 2 - pan.x) / zoom - 172 + offset;
-      const centerY = (window.innerHeight / 2 - pan.y) / zoom - 120 + offset;
-      const shortTitle = trimmed.length > 14 ? `${trimmed.slice(0, 14)}…` : trimmed;
-      void spawnTutorStream([], shortTitle, trimmed, centerX, centerY, []);
+      const centerX = ((window.innerWidth + leftInset) / 2 - pan.x) / zoom - 168;
+      const centerY = (window.innerHeight / 2 - pan.y) / zoom - 110;
+      void spawnTutorStream({
+        sourceIds: [],
+        title: extractPlainTitle(trimmed, 14),
+        prompt: trimmed,
+        preferredX: centerX,
+        preferredY: centerY,
+      });
       setQuickAskText("");
       setEmptyPromptText("");
       setQuickAskOpen(false);
-      setView("canvas");
     },
-    [ensureStudentReady, pan.x, pan.y, spawnTutorStream, visibleNodes.length, zoom],
+    [ensureStudentReady, leftInset, pan.x, pan.y, spawnTutorStream, zoom],
   );
 
   const handleLinkClick = useCallback(
@@ -947,53 +944,71 @@ export default function App() {
   );
 
   const handleCreateCard = useCallback(() => {
+    const preferredX = ((window.innerWidth + leftInset) / 2 - pan.x) / zoom - 120;
+    const preferredY = (window.innerHeight / 2 - pan.y) / zoom - 90;
+    const slot = findOpenSlot({
+      nodes: activeBoard.nodes,
+      heights: nodeHeights,
+      width: 244,
+      height: 150,
+      preferredX,
+      preferredY,
+      minY: 88,
+    });
     const noteCount = nodes.filter((n) => n.id.startsWith("note_")).length;
-    const x = Math.round((window.innerWidth / 2 - pan.x) / zoom - 120 + (noteCount % 3) * 32);
-    const y = Math.round((window.innerHeight / 2 - pan.y) / zoom - 90 + (noteCount % 2) * 28);
     const card: CanvasNode = {
       id: `note_${Date.now()}`,
       kind: "note",
       title: "新的灵感便签",
       body: "双击这里写下你的笔记、疑问或类比…",
       status: "draft",
-      x,
-      y,
-      width: 240,
-      tilt: (noteCount % 2 === 0 ? -1 : 1) * 1.2,
+      x: slot.x,
+      y: slot.y,
+      width: 244,
+      tilt: (noteCount % 2 === 0 ? -1 : 1) * 1.1,
     };
-    const nextDeckIdx = routeNodes.length;
     updateBoard(activeBoard.id, (b) => ({
       ...b,
       updatedAt: new Date().toISOString(),
       nodes: [...b.nodes, card],
-      deckIndex: view === "deck" ? nextDeckIdx : b.deckIndex,
+      pan: computePanToReveal({
+        x: slot.x,
+        y: slot.y,
+        width: 244,
+        height: 150,
+        zoom: b.zoom,
+        pan: b.pan,
+        leftInset,
+      }),
     }));
-    showToast(
-      view === "deck" ? "已新建卡片并切到这张卡" : "已新建便签卡，双击即可编辑",
-      "ok",
-    );
-  }, [activeBoard.id, nodes, pan.x, pan.y, routeNodes.length, showToast, updateBoard, view, zoom]);
+    showToast("已新建便签卡，双击即可编辑", "ok");
+  }, [activeBoard.id, activeBoard.nodes, leftInset, nodeHeights, nodes, pan.x, pan.y, showToast, updateBoard, zoom]);
 
   const handleSpawnMaterialNode = useCallback(
-    (m: UploadedMaterial, worldX?: number, worldY?: number) => {
-      const x =
-        worldX !== undefined
-          ? Math.round(worldX - 135)
-          : Math.round((window.innerWidth / 2 - pan.x) / zoom - 135);
-      const y =
-        worldY !== undefined
-          ? Math.round(worldY - 65)
-          : Math.round((window.innerHeight / 2 - pan.y) / zoom - 65);
+    (m: UploadedMaterial, worldX?: number, worldY?: number): CanvasNode => {
+      const preferredX =
+        worldX !== undefined ? worldX - 135 : (leftInset + 48 - pan.x) / zoom;
+      const preferredY =
+        worldY !== undefined ? worldY - 65 : (104 - pan.y) / zoom;
+      const slot = findOpenSlot({
+        nodes: activeBoard.nodes,
+        heights: nodeHeights,
+        width: 280,
+        height: 168,
+        preferredX,
+        preferredY,
+        minY: 88,
+      });
       const node: CanvasNode = {
         id: `mat_${m.material_id}_${Date.now()}`,
         kind: "material",
         title: m.filename,
-        body: `已入库资料（${formatBytes(m.size)}）。点下方按钮让小灵梳理要点，或在「旁注书」精读批注。`,
+        body: `已入库资料（${formatBytes(m.size)}）。可在左侧阅读原文划词批注，或让小灵一键拆出知识骨架。`,
         tag: m.filename.split(".").pop()?.toUpperCase() || "FILE",
         status: "active",
-        x,
-        y,
-        width: 270,
+        x: slot.x,
+        y: slot.y,
+        width: 280,
         materialId: m.material_id,
       };
       updateBoard(activeBoard.id, (b) => ({
@@ -1001,13 +1016,24 @@ export default function App() {
         updatedAt: new Date().toISOString(),
         nodes: [...b.nodes, node],
         bookSourceKey: `mat:${m.material_id}`,
+        pan: computePanToReveal({
+          x: slot.x,
+          y: slot.y,
+          width: 280,
+          height: 168,
+          zoom: b.zoom,
+          pan: b.pan,
+          leftInset,
+        }),
       }));
       setActiveDrawer(null);
-      showToast(`已在「${activeBoard.title}」生成「${m.filename}」节点`, "ok");
+      setBookOpen(true);
+      return node;
     },
-    [activeBoard.id, activeBoard.title, pan.x, pan.y, showToast, updateBoard, zoom],
+    [activeBoard.id, activeBoard.nodes, leftInset, nodeHeights, pan.x, pan.y, updateBoard, zoom],
   );
 
+  // 上传文件：落地资料卡 + 自动展开左侧原文 + 自动让 AI 搭好初稿骨架
   const handleUploadFile = useCallback(
     async (file: File, dropX?: number, dropY?: number) => {
       setUploading(true);
@@ -1017,7 +1043,9 @@ export default function App() {
           uploaded,
           ...prev.filter((m) => m.material_id !== uploaded.material_id),
         ]);
-        handleSpawnMaterialNode(uploaded, dropX, dropY);
+        const anchorNode = handleSpawnMaterialNode(uploaded, dropX, dropY);
+        showToast(`已上传「${uploaded.filename}」，正在自动展开原文并生成骨架…`, "ok");
+        void handleOutlineMaterial(uploaded.material_id, anchorNode);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         showToast(`上传失败：${msg}`, "error");
@@ -1025,7 +1053,50 @@ export default function App() {
         setUploading(false);
       }
     },
-    [handleSpawnMaterialNode, showToast],
+    [handleOutlineMaterial, handleSpawnMaterialNode, showToast],
+  );
+
+  const handleOpenMaterialInBook = useCallback(
+    (materialId: number) => {
+      updateBoard(activeBoard.id, (b) => ({ ...b, bookSourceKey: `mat:${materialId}` }));
+      setBookOpen(true);
+    },
+    [activeBoard.id, updateBoard],
+  );
+
+  const handleAddHighlight = useCallback(
+    (sourceKey: string, blockIndex: number, text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      updateBoard(activeBoard.id, (b) => {
+        if (
+          b.highlights.some(
+            (h) => h.sourceKey === sourceKey && h.blockIndex === blockIndex && h.text === clean,
+          )
+        ) {
+          return b;
+        }
+        return {
+          ...b,
+          highlights: [
+            ...b.highlights,
+            { id: `hl_${Date.now()}`, sourceKey, blockIndex, text: clean, color: "blue" },
+          ],
+        };
+      });
+      showToast("已涂上高光", "ok");
+    },
+    [activeBoard.id, showToast, updateBoard],
+  );
+
+  const handleRemoveHighlight = useCallback(
+    (id: string) => {
+      updateBoard(activeBoard.id, (b) => ({
+        ...b,
+        highlights: b.highlights.filter((h) => h.id !== id),
+      }));
+    },
+    [activeBoard.id, updateBoard],
   );
 
   const handleCreateStudent = useCallback(
@@ -1123,27 +1194,31 @@ export default function App() {
     [activeBoard.id, updateBoard],
   );
 
-  const handleFocusNode = useCallback(
+  const handleFocusNodePan = useCallback(
     (node: CanvasNode) => {
-      const h = nodeHeights[node.id] ?? 160;
-      setView("canvas");
+      const h = nodeHeights[node.id] ?? estimateNodeHeight(node);
       updateBoard(activeBoard.id, (b) => ({
         ...b,
         pan: {
-          x: Math.round(window.innerWidth / 2 - (node.x + node.width / 2) * b.zoom),
+          x: Math.round((window.innerWidth + leftInset) / 2 - (node.x + node.width / 2) * b.zoom),
           y: Math.round(window.innerHeight / 2 - (node.y + h / 2) * b.zoom),
         },
       }));
     },
-    [activeBoard.id, nodeHeights, updateBoard],
+    [activeBoard.id, leftInset, nodeHeights, updateBoard],
   );
 
+  const handleStartDeck = useCallback(() => {
+    if (routeNodes.length === 0) {
+      showToast("画布还没有可闯关的知识卡，先上传笔记或写张便签吧", "info");
+      return;
+    }
+    const nextPending = routeNodes.find((n) => n.status !== "mastered") ?? routeNodes[0];
+    setFocusedNodeId(nextPending.id);
+  }, [routeNodes, showToast]);
+
   const handleCenterView = useCallback(() => {
-    updateBoard(activeBoard.id, (b) => ({
-      ...b,
-      pan: { x: 0, y: 0 },
-      zoom: 1,
-    }));
+    updateBoard(activeBoard.id, (b) => ({ ...b, pan: { x: 0, y: 0 }, zoom: 1 }));
     showToast("已回到画布中心", "info");
   }, [activeBoard.id, showToast, updateBoard]);
 
@@ -1157,7 +1232,6 @@ export default function App() {
     [activeBoard.id, updateBoard],
   );
 
-  // 背景拖拽平移与 Ctrl+滚轮缩放
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if (activeDrawer === "students" || activeDrawer === "receipt" || activeDrawer === "canvases") {
@@ -1181,7 +1255,7 @@ export default function App() {
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (view !== "canvas") return;
+    if (focusedNodeId) return;
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       updateBoard(activeBoard.id, (b) => ({
@@ -1223,7 +1297,6 @@ export default function App() {
       onDrop={handleFileDrop}
       onWheel={handleWheel}
     >
-      {/* 隐藏文件选择框 */}
       <input
         ref={dropInputRef}
         type="file"
@@ -1236,235 +1309,215 @@ export default function App() {
         }}
       />
 
-      {/* 随平移与缩放流动的点阵底纹 */}
+      {/* 点阵底纹与氛围光晕 */}
       <div
         className="pointer-events-none absolute inset-0 canvas-dots"
         style={{
-          backgroundSize: `${view === "canvas" ? dotStep : 28}px ${view === "canvas" ? dotStep : 28}px`,
-          backgroundPosition: view === "canvas" ? `${pan.x}px ${pan.y}px` : "0px 0px",
-          opacity: view === "canvas" ? 1 : 0.45,
+          backgroundSize: `${dotStep}px ${dotStep}px`,
+          backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}
       />
-
-      {/* 柔和水雾氛围光晕 */}
       <div className="pointer-events-none fixed -top-28 left-1/4 w-[520px] h-[520px] rounded-full bg-[#b9dcff]/45 blur-3xl" />
       <div className="pointer-events-none fixed top-1/3 right-[10%] w-[460px] h-[460px] rounded-full bg-[#9bf2d2]/28 blur-3xl" />
       <div className="pointer-events-none fixed -bottom-24 left-1/3 w-[520px] h-[520px] rounded-full bg-[#d4e8ff]/55 blur-3xl" />
 
-      {/* 视图 1：无边知识画布 */}
-      {view === "canvas" && (
-        <>
-          <div
-            onPointerDown={handleCanvasPointerDown}
-            onPointerMove={handleCanvasPointerMove}
-            onPointerUp={handleCanvasPointerUp}
-            onPointerCancel={handleCanvasPointerUp}
-            className="absolute inset-0 cursor-grab active:cursor-grabbing"
-          >
+      {/* 唯一主舞台：无边知识画布 */}
+      <div
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={handleCanvasPointerUp}
+        onPointerCancel={handleCanvasPointerUp}
+        className="absolute inset-0 cursor-grab active:cursor-grabbing"
+      >
+        <div
+          className="relative w-full h-full origin-top-left"
+          style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
+        >
+          <CanvasEdges nodes={nodes} edges={edges} nodeHeights={nodeHeights} />
+
+          {visibleNodes.map((node) => (
+            <NodeCard
+              key={node.id}
+              node={node}
+              zoom={zoom}
+              isHero={node.id === "node_closure"}
+              isOutlining={node.materialId !== undefined && outliningMaterialId === node.materialId}
+              isMagnetTarget={
+                magnetPair !== null &&
+                (magnetPair.a.id === node.id || magnetPair.b.id === node.id)
+              }
+              isLinkMode={dockMode === "link"}
+              isLinkSelected={linkSourceId === node.id}
+              onMove={handleMove}
+              onDragEnd={handleDragEnd}
+              onMeasure={handleMeasure}
+              onCycleStatus={handleCycleStatus}
+              onUpdate={handleUpdateNode}
+              onArchive={handleArchiveNode}
+              onDelete={handleDeleteNode}
+              onAskFromNode={handleAskFromNode}
+              onLinkClick={handleLinkClick}
+              onFocusCard={(n) => setFocusedNodeId(n.id)}
+              onOpenMaterial={handleOpenMaterialInBook}
+              onOutlineMaterial={(id, anchor) => void handleOutlineMaterial(id, anchor)}
+            />
+          ))}
+
+          {magnetPair && dockMode !== "link" && (
             <div
-              className="relative w-full h-full origin-top-left"
               style={{
-                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                left: magnetPair.midX,
+                top: magnetPair.midY,
+                transform: "translate(-50%, -50%)",
               }}
+              className="absolute z-30 flex flex-col items-center pointer-events-none"
             >
-              <CanvasEdges nodes={nodes} edges={edges} nodeHeights={nodeHeights} />
-
-              {visibleNodes.map((node) => (
-                <NodeCard
-                  key={node.id}
-                  node={node}
-                  zoom={zoom}
-                  isHero={node.id === "node_closure"}
-                  isMagnetTarget={
-                    magnetPair !== null &&
-                    (magnetPair.a.id === node.id || magnetPair.b.id === node.id)
-                  }
-                  isLinkMode={dockMode === "link"}
-                  isLinkSelected={linkSourceId === node.id}
-                  onMove={handleMove}
-                  onDragEnd={handleDragEnd}
-                  onMeasure={handleMeasure}
-                  onCycleStatus={handleCycleStatus}
-                  onUpdate={handleUpdateNode}
-                  onArchive={handleArchiveNode}
-                  onDelete={handleDeleteNode}
-                  onAskFromNode={handleAskFromNode}
-                  onLinkClick={handleLinkClick}
-                />
-              ))}
-
-              {/* 磁吸连线提问触发气泡 */}
-              {magnetPair && dockMode !== "link" && (
-                <div
-                  style={{
-                    left: magnetPair.midX,
-                    top: magnetPair.midY,
-                    transform: "translate(-50%, -50%)",
-                  }}
-                  className="absolute z-30 flex flex-col items-center pointer-events-none"
-                >
-                  <div className="w-12 h-12 rounded-full border-2 border-dashed border-[#1b6fc2]/65 bg-[#d9ebff]/45 flex items-center justify-center animate-pulse-soft backdrop-blur-sm">
-                    <Link2 className="w-5 h-5 text-[#1b6fc2]" />
-                  </div>
-                  <button
-                    type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleCombineAsk(
-                        magnetPair.a,
-                        magnetPair.b,
-                        magnetPair.midX,
-                        magnetPair.midY,
-                      );
-                    }}
-                    className="pointer-events-auto mt-2 glass-card-hero rounded-full px-3.5 py-1.5 text-[12px] font-medium text-[#1b6fc2] hover:bg-[#1b6fc2] hover:text-white transition-all whitespace-nowrap active:scale-95"
-                  >
-                    点一下问小灵：这俩有啥关系？
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 空白画布引导卡 */}
-          {visibleNodes.length === 0 && (
-            <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center px-6">
-              <div className="pointer-events-auto glass-card-hero rounded-3xl p-7 w-full max-w-[470px] text-center space-y-5">
-                <div className="space-y-1.5">
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e5f2ff] text-[#1b6fc2] text-[12px] font-medium">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    {activeBoard.title}
-                  </div>
-                  <h1 className="text-[22px] font-semibold tracking-tight text-[#0b1d2d]">
-                    开始这块新画布
-                  </h1>
-                  <p className="text-[13.5px] text-[#4b5d70]">
-                    画布摆关系 · 旁注书精读批注 · 卡牌台专注闯关
-                  </p>
-                </div>
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleFreeAsk(emptyPromptText);
-                  }}
-                  className="flex items-center gap-2 rounded-full bg-white/90 border border-[#c7d6e4] pl-4 pr-1.5 py-1.5 focus-within:ring-2 focus-within:ring-[#1b6fc2]/35 transition-shadow"
-                >
-                  <input
-                    type="text"
-                    value={emptyPromptText}
-                    onChange={(e) => setEmptyPromptText(e.target.value)}
-                    placeholder="问小灵一个问题，回答会变成画布卡片…"
-                    className="flex-1 min-w-0 bg-transparent border-none text-[13.5px] text-[#0b1d2d] placeholder:text-[#6f8295] focus:outline-none select-text"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!emptyPromptText.trim()}
-                    className="w-8 h-8 rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] disabled:bg-[#b5c9de] text-white flex items-center justify-center shrink-0 transition-colors"
-                    title="发送给小灵"
-                  >
-                    <ArrowUp className="w-4 h-4" />
-                  </button>
-                </form>
-
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveDrawer("students")}
-                    className={`rounded-full px-3.5 py-1.5 text-[12.5px] font-medium flex items-center gap-1.5 transition-colors ${
-                      needsStudentSetup
-                        ? "bg-[#1b6fc2] text-white hover:bg-[#145ca3]"
-                        : "bg-[#e3f5ee] text-[#056143] hover:bg-[#d1efe3]"
-                    }`}
-                  >
-                    {!needsStudentSetup && <Check className="w-3.5 h-3.5" />}
-                    <span>
-                      {needsStudentSetup
-                        ? "1. 先建档"
-                        : `已选：${currentStudent?.name ?? DEMO_STUDENT.name}`}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => dropInputRef.current?.click()}
-                    disabled={uploading}
-                    className="rounded-full px-3.5 py-1.5 bg-white/85 hover:bg-white border border-[#cbd8e3] text-[12.5px] font-medium text-[#1b6fc2] flex items-center gap-1.5 transition-colors"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{uploading ? "上传中…" : "上传笔记"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleCreateCard}
-                    className="rounded-full px-3.5 py-1.5 bg-white/85 hover:bg-white border border-[#cbd8e3] text-[12.5px] font-medium text-[#2c3f52] flex items-center gap-1.5 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>写便签</span>
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleOpenDemoBoard}
-                  className="text-[12px] text-[#5c7185] hover:text-[#1b6fc2] transition-colors"
-                >
-                  想一次体验三种模式？打开「Python 闭包岛」示例 →
-                </button>
+              <div className="w-12 h-12 rounded-full border-2 border-dashed border-[#1b6fc2]/65 bg-[#d9ebff]/45 flex items-center justify-center animate-pulse-soft backdrop-blur-sm">
+                <Link2 className="w-5 h-5 text-[#1b6fc2]" />
               </div>
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleCombineAsk(magnetPair.a, magnetPair.b, magnetPair.midX, magnetPair.midY);
+                }}
+                className="pointer-events-auto mt-2 glass-card-hero rounded-full px-3.5 py-1.5 text-[12px] font-medium text-[#1b6fc2] hover:bg-[#1b6fc2] hover:text-white transition-all whitespace-nowrap active:scale-95"
+              >
+                点一下问小灵：这俩有啥关系？
+              </button>
             </div>
           )}
-        </>
+        </div>
+      </div>
+
+      {/* 空白主题画布引导卡 */}
+      {visibleNodes.length === 0 && !bookOpen && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center px-6">
+          <div className="pointer-events-auto glass-card-hero rounded-3xl p-7 w-full max-w-[470px] text-center space-y-5">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e5f2ff] text-[#1b6fc2] text-[12px] font-medium">
+                <Sparkles className="w-3.5 h-3.5" />
+                {activeBoard.title}
+              </div>
+              <h1 className="text-[22px] font-semibold tracking-tight text-[#0b1d2d]">
+                开始这个学习主题
+              </h1>
+              <p className="text-[13.5px] text-[#4b5d70]">
+                上传笔记自动拆出骨架 · 左侧展开旁注 · 点任意卡片放大闯关
+              </p>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleFreeAsk(emptyPromptText);
+              }}
+              className="flex items-center gap-2 rounded-full bg-white border border-[#c7d6e4] pl-4 pr-1.5 py-1.5 focus-within:ring-2 focus-within:ring-[#1b6fc2]/35"
+            >
+              <input
+                type="text"
+                value={emptyPromptText}
+                onChange={(e) => setEmptyPromptText(e.target.value)}
+                placeholder="问小灵一个问题，回答直接落在画布上…"
+                className="flex-1 min-w-0 bg-transparent border-none text-[13.5px] text-[#0b1d2d] placeholder:text-[#6f8295] focus:outline-none select-text"
+              />
+              <button
+                type="submit"
+                disabled={!emptyPromptText.trim()}
+                className="w-8 h-8 rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] disabled:bg-[#b5c9de] text-white flex items-center justify-center shrink-0"
+                title="发送给小灵"
+              >
+                <ArrowUp className="w-4 h-4" />
+              </button>
+            </form>
+
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveDrawer("students")}
+                className={`rounded-full px-3.5 py-1.5 text-[12.5px] font-medium flex items-center gap-1.5 transition-colors ${
+                  needsStudentSetup
+                    ? "bg-[#1b6fc2] text-white hover:bg-[#145ca3]"
+                    : "bg-[#e3f5ee] text-[#056143] hover:bg-[#d1efe3]"
+                }`}
+              >
+                {!needsStudentSetup && <Check className="w-3.5 h-3.5" />}
+                <span>
+                  {needsStudentSetup
+                    ? "1. 先建档"
+                    : `已选：${currentStudent?.name ?? DEMO_STUDENT.name}`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => dropInputRef.current?.click()}
+                disabled={uploading}
+                className="rounded-full px-3.5 py-1.5 bg-white hover:bg-[#edf5ff] border border-[#cbd8e3] text-[12.5px] font-medium text-[#1b6fc2] flex items-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploading ? "上传中…" : "上传笔记（自动拆骨架）"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCreateCard}
+                className="rounded-full px-3.5 py-1.5 bg-white hover:bg-[#f4f8fc] border border-[#cbd8e3] text-[12.5px] font-medium text-[#2c3f52] flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>写便签</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleOpenDemoBoard}
+              className="text-[12px] text-[#5c7185] hover:text-[#1b6fc2] transition-colors"
+            >
+              先看效果？打开「Python 闭包岛」示例 →
+            </button>
+          </div>
+        </div>
       )}
 
-      {/* 视图 2：活页旁注书 */}
-      {view === "book" && (
-        <MarginBookView
-          board={activeBoard}
-          materials={materials}
-          uploading={uploading}
-          onChangeSource={(bookSourceKey) =>
-            updateBoard(activeBoard.id, (b) => ({ ...b, bookSourceKey }))
-          }
-          onUploadClick={() => dropInputRef.current?.click()}
-          onAskMargin={handleAskMargin}
-          onReplyAnnotation={handleReplyAnnotation}
-          onAddHighlight={handleAddHighlight}
-          onRemoveHighlight={handleRemoveHighlight}
-          onPinToCanvas={handlePinToCanvas}
-          onDeleteAnnotation={handleDeleteAnnotation}
-        />
-      )}
+      {/* 左侧活页旁注书抽屉（与画布共存） */}
+      <MarginBookDrawer
+        open={bookOpen}
+        board={activeBoard}
+        materials={materials}
+        uploading={uploading}
+        outliningMaterialId={outliningMaterialId}
+        onClose={() => setBookOpen(false)}
+        onChangeSource={(bookSourceKey) =>
+          updateBoard(activeBoard.id, (b) => ({ ...b, bookSourceKey }))
+        }
+        onUploadClick={() => dropInputRef.current?.click()}
+        onOutlineMaterial={(id) => void handleOutlineMaterial(id)}
+        onSpawnFromBook={handleSpawnFromBook}
+        onAddHighlight={handleAddHighlight}
+        onRemoveHighlight={handleRemoveHighlight}
+        onFocusNode={handleFocusNodePan}
+      />
 
-      {/* 视图 3：闯关卡牌台 */}
-      {view === "deck" && (
-        <CardDeckView
-          board={activeBoard}
-          feedbackMap={deckFeedbackMap}
-          onChangeDeckIndex={(deckIndex) =>
-            updateBoard(activeBoard.id, (b) => ({ ...b, deckIndex }))
-          }
-          onSetNodeStatus={handleSetNodeStatus}
-          onRequestCardCoach={handleRequestCardCoach}
-          onCreateCard={handleCreateCard}
-          onGoToBook={() => setView("book")}
-          onOpenDemoBoard={handleOpenDemoBoard}
-        />
-      )}
+      {/* 专注闯关大卡覆盖层（点任意卡片右上角或底栏「闯关」打开） */}
+      <FocusCardOverlay
+        board={activeBoard}
+        focusedNodeId={focusedNodeId}
+        feedbackMap={focusFeedbackMap}
+        onClose={() => setFocusedNodeId(null)}
+        onSelectNodeId={setFocusedNodeId}
+        onSetNodeStatus={handleSetNodeStatus}
+        onRequestCardCoach={handleRequestCardCoach}
+      />
 
-      {/* 顶部左：画布切换器 + 新建画布按钮（三种模式共享） */}
+      {/* 顶部左：主题画布切换器 + 新建 */}
       <div className="fixed top-5 left-7 z-30 flex items-center gap-2">
         <button
           type="button"
           onClick={() => setActiveDrawer((d) => (d === "canvases" ? null : "canvases"))}
-          className="glass-pill rounded-full pl-3.5 pr-3 py-2 flex items-center gap-2 hover:bg-white/95 transition-colors max-w-[290px]"
-          title={
-            backendOnline
-              ? "后端已连接 · 点击切换或管理画布"
-              : "后端暂未连接 · 点击切换或管理画布"
-          }
+          className="glass-pill rounded-full pl-3.5 pr-3 py-2 flex items-center gap-2 hover:bg-white transition-colors max-w-[290px]"
+          title={backendOnline ? "后端已连接 · 点击切换主题画布" : "后端暂未连接 · 点击切换主题画布"}
         >
           <span
             onClick={(e) => {
@@ -1486,14 +1539,14 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleCreateBoard()}
-          title="新建空白画布"
+          title="新建主题画布"
           className="glass-pill rounded-full w-9 h-9 flex items-center justify-center text-[#1b6fc2] hover:bg-[#1b6fc2] hover:text-white transition-colors"
         >
           <Plus className="w-4 h-4" />
         </button>
       </div>
 
-      {/* 顶部右：学生档案 / 画布缩放 / 工具线索回执（仅产生记录后显示） */}
+      {/* 顶部右：学生建档 / 缩放与回中心 / 线索回执 */}
       <div className="fixed top-5 right-7 z-30 flex flex-col items-end gap-2">
         <div className="flex items-center gap-2">
           <button
@@ -1501,8 +1554,8 @@ export default function App() {
             onClick={() => setActiveDrawer((d) => (d === "students" ? null : "students"))}
             className={`glass-pill rounded-full pl-1.5 pr-3 py-1 flex items-center gap-1.5 text-[12.5px] font-medium transition-colors whitespace-nowrap ${
               needsStudentSetup
-                ? "text-[#1b6fc2] ring-1 ring-[#1b6fc2]/35 bg-[#eef6ff]/90 hover:bg-white"
-                : "text-[#0b1d2d] hover:bg-white/95"
+                ? "text-[#1b6fc2] ring-1 ring-[#1b6fc2]/35 bg-[#eef6ff] hover:bg-white"
+                : "text-[#0b1d2d] hover:bg-white"
             }`}
           >
             <span className="w-6 h-6 rounded-full bg-[#cfe3ff] text-[#0c4f94] text-[11px] font-semibold flex items-center justify-center">
@@ -1511,44 +1564,42 @@ export default function App() {
             <span>{currentStudent ? currentStudent.name : "点击建档"}</span>
           </button>
 
-          {view === "canvas" && (
-            <div className="glass-pill rounded-full px-2 py-1 flex items-center gap-1 text-[12px] text-[#3a4d60]">
-              <button
-                type="button"
-                onClick={() => handleZoomBy(-0.1)}
-                className="p-1 rounded-full hover:bg-[#dce9f6]"
-                title="缩小"
-              >
-                <Minus className="w-3 h-3" />
-              </button>
-              <span className="min-w-[40px] text-center font-medium text-[#0b1d2d]">
-                {Math.round(zoom * 100)}%
-              </span>
-              <button
-                type="button"
-                onClick={() => handleZoomBy(0.1)}
-                className="p-1 rounded-full hover:bg-[#dce9f6]"
-                title="放大"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={handleCenterView}
-                className="p-1 rounded-full hover:bg-[#dce9f6]"
-                title="回到画布中心"
-              >
-                <LocateFixed className="w-3 h-3" />
-              </button>
-            </div>
-          )}
+          <div className="glass-pill rounded-full px-2 py-1 flex items-center gap-1 text-[12px] text-[#3a4d60]">
+            <button
+              type="button"
+              onClick={() => handleZoomBy(-0.1)}
+              className="p-1 rounded-full hover:bg-[#dce9f6]"
+              title="缩小"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <span className="min-w-[40px] text-center font-medium text-[#0b1d2d]">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => handleZoomBy(0.1)}
+              className="p-1 rounded-full hover:bg-[#dce9f6]"
+              title="放大"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={handleCenterView}
+              className="p-1 rounded-full hover:bg-[#dce9f6]"
+              title="回到画布中心"
+            >
+              <LocateFixed className="w-3 h-3" />
+            </button>
+          </div>
         </div>
 
         {recentTools.length > 0 && (
           <button
             type="button"
             onClick={() => setActiveDrawer((d) => (d === "receipt" ? null : "receipt"))}
-            className="glass-pill rounded-full px-3.5 py-1.5 flex items-center gap-1.5 text-[12px] text-[#3d4f60] hover:text-[#0b1d2d] transition-colors whitespace-nowrap"
+            className="glass-pill rounded-full px-3.5 py-1.5 flex items-center gap-1.5 text-[12px] text-[#3d4f60] hover:text-[#0b1d2d] whitespace-nowrap"
           >
             <ReceiptText className="w-3.5 h-3.5 text-[#0c8e67]" />
             <span>最近翻阅 {recentTools.length} 条线索</span>
@@ -1558,7 +1609,7 @@ export default function App() {
       </div>
 
       {/* 连线模式提示横幅 */}
-      {view === "canvas" && dockMode === "link" && (
+      {dockMode === "link" && (
         <div className="fixed top-[68px] left-1/2 -translate-x-1/2 z-30 glass-card-hero rounded-full px-4 py-1.5 text-[12.5px] font-medium text-[#1b6fc2] flex items-center gap-2 whitespace-nowrap">
           <Link2 className="w-3.5 h-3.5" />
           <span>
@@ -1571,12 +1622,14 @@ export default function App() {
 
       {/* 全屏拖拽文件浮层 */}
       {fileDragOver && (
-        <div className="pointer-events-none fixed inset-4 z-50 rounded-3xl border-2 border-dashed border-[#1b6fc2] bg-[#e6f2ff]/65 backdrop-blur-md flex flex-col items-center justify-center gap-2 text-[#0c4f94]">
+        <div className="pointer-events-none fixed inset-4 z-50 rounded-3xl border-2 border-dashed border-[#1b6fc2] bg-[#e6f2ff]/70 backdrop-blur-md flex flex-col items-center justify-center gap-2 text-[#0c4f94]">
           <Upload className="w-10 h-10" />
           <span className="text-[18px] font-semibold">
-            松手上传，立刻加入「{activeBoard.title}」
+            松手上传到「{activeBoard.title}」
           </span>
-          <span className="text-[13px] opacity-80">支持 .md / .txt / .pdf</span>
+          <span className="text-[13px] opacity-85">
+            自动展开左侧原文，并让小灵拆出知识骨架卡（支持 .md / .txt / .pdf）
+          </span>
         </div>
       )}
 
@@ -1603,7 +1656,7 @@ export default function App() {
           <button
             type="submit"
             disabled={!quickAskText.trim()}
-            className="w-8 h-8 rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] disabled:bg-[#b5c9de] text-white flex items-center justify-center shrink-0 transition-colors"
+            className="w-8 h-8 rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] disabled:bg-[#b5c9de] text-white flex items-center justify-center shrink-0"
             title="发送给小灵"
           >
             <ArrowUp className="w-4 h-4" />
@@ -1637,7 +1690,7 @@ export default function App() {
         onUploadFile={(file) => handleUploadFile(file)}
         onSpawnMaterialNode={(m) => handleSpawnMaterialNode(m)}
         nodes={nodes}
-        onFocusNode={handleFocusNode}
+        onFocusNode={handleFocusNodePan}
         onRestoreNode={handleRestoreNode}
         onDeleteNode={handleDeleteNode}
         recentTools={recentTools}
@@ -1649,9 +1702,9 @@ export default function App() {
           className={[
             "fixed bottom-[82px] right-7 z-50 glass-card-hero rounded-full px-4 py-2 text-[12.5px] font-medium whitespace-nowrap",
             toast.tone === "error"
-              ? "text-[#a33d2e] bg-[#fff2ef]/90"
+              ? "text-[#a33d2e] bg-[#fff2ef]"
               : toast.tone === "ok"
-                ? "text-[#056143] bg-[#ebfcf4]/90"
+                ? "text-[#056143] bg-[#ebfcf4]"
                 : "text-[#0c4f94]",
           ].join(" ")}
         >
@@ -1659,136 +1712,78 @@ export default function App() {
         </div>
       )}
 
-      {/* 底部居中统一 Dock：三模式切换 + 极简上下文动作 */}
+      {/* 底部居中极简工具栏（无生硬 Tab，围绕同一张画布自然协同） */}
       <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-24px)]">
         <div className="glass-pill rounded-full px-2 py-1.5 flex items-center gap-1 overflow-x-auto">
-          {/* 三模式切换 */}
-          <div className="flex items-center gap-0.5 bg-[#e9f1f9]/85 rounded-full p-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setView("canvas");
-                setActiveDrawer(null);
-              }}
-              className={`rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap transition-all ${
-                view === "canvas"
-                  ? "bg-[#1b6fc2] text-white shadow-sm"
-                  : "text-[#3a4d60] hover:text-[#0b1d2d]"
-              }`}
-            >
-              <Network className="w-3.5 h-3.5" />
-              <span>画布</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setView("book");
-                setDockMode("canvas");
-                setQuickAskOpen(false);
-                setActiveDrawer(null);
-              }}
-              className={`rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap transition-all ${
-                view === "book"
-                  ? "bg-[#1b6fc2] text-white shadow-sm"
-                  : "text-[#3a4d60] hover:text-[#0b1d2d]"
-              }`}
-            >
-              <BookText className="w-3.5 h-3.5" />
-              <span>旁注书</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setView("deck");
-                setDockMode("canvas");
-                setQuickAskOpen(false);
-                setActiveDrawer(null);
-              }}
-              className={`rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap transition-all ${
-                view === "deck"
-                  ? "bg-[#1b6fc2] text-white shadow-sm"
-                  : "text-[#3a4d60] hover:text-[#0b1d2d]"
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>
-                卡牌台{routeNodes.length > 0 ? ` (${masteredCount}/${routeNodes.length})` : ""}
-              </span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setBookOpen((v) => !v)}
+            className={`rounded-full px-3.5 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-all ${
+              bookOpen
+                ? "bg-[#1b6fc2] text-white shadow-sm"
+                : "text-[#2c3f52] hover:bg-[#e7f1fb] hover:text-[#1b6fc2]"
+            }`}
+          >
+            <BookText className="w-3.5 h-3.5" />
+            <span>{bookOpen ? "收起原文" : "阅读原文"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCreateCard}
+            className="rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-[#3a4d60] hover:bg-[#dce9f6]/70 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>新便签</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveDrawer(null);
+              setQuickAskOpen((v) => !v);
+            }}
+            className={`rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 ${
+              quickAskOpen
+                ? "bg-[#1b6fc2] text-white"
+                : "bg-[#e7f1fb] text-[#1b6fc2] hover:bg-[#d7e8fb]"
+            }`}
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5" />
+            <span>问小灵</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveDrawer(null);
+              setQuickAskOpen(false);
+              setLinkSourceId(null);
+              setDockMode((m) => (m === "link" ? "canvas" : "link"));
+            }}
+            className={`rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 ${
+              dockMode === "link"
+                ? "bg-[#1b6fc2] text-white"
+                : "text-[#3a4d60] hover:bg-[#dce9f6]/70"
+            }`}
+          >
+            <Spline className="w-3.5 h-3.5" />
+            <span>连线</span>
+          </button>
 
           <div className="w-px h-4 bg-[#c1d0de] mx-1 shrink-0" />
 
-          {/* 上下文动作 */}
-          {view === "canvas" && (
-            <>
-              <button
-                type="button"
-                onClick={handleCreateCard}
-                className="rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-[#3a4d60] hover:bg-[#dce9f6]/70 whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>新便签</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveDrawer(null);
-                  setQuickAskOpen((v) => !v);
-                }}
-                className={`rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 ${
-                  quickAskOpen
-                    ? "bg-[#1b6fc2] text-white"
-                    : "bg-[#e7f1fb] text-[#1b6fc2] hover:bg-[#d7e8fb]"
-                }`}
-              >
-                <MessageSquarePlus className="w-3.5 h-3.5" />
-                <span>问小灵</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveDrawer(null);
-                  setQuickAskOpen(false);
-                  setLinkSourceId(null);
-                  setDockMode((m) => (m === "link" ? "canvas" : "link"));
-                }}
-                className={`rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 ${
-                  dockMode === "link"
-                    ? "bg-[#1b6fc2] text-white"
-                    : "text-[#3a4d60] hover:bg-[#dce9f6]/70"
-                }`}
-              >
-                <Spline className="w-3.5 h-3.5" />
-                <span>连线</span>
-              </button>
-            </>
-          )}
-
-          {view === "deck" && (
-            <button
-              type="button"
-              onClick={handleCreateCard}
-              className="rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-[#3a4d60] hover:bg-[#dce9f6]/70 whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>新卡片</span>
-            </button>
-          )}
-
-          {view === "book" && (
-            <button
-              type="button"
-              onClick={() => dropInputRef.current?.click()}
-              disabled={uploading}
-              className="rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-[#1b6fc2] hover:bg-[#e7f1fb] whitespace-nowrap shrink-0"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>{uploading ? "上传中…" : "传原文"}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleStartDeck}
+            className="rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-[#0c694d] hover:bg-[#d8f7ea] whitespace-nowrap shrink-0 transition-colors"
+            title="一次专注闯关 1 张知识卡（也可悬停卡片右上角点放大图标）"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>
+              闯关{routeNodes.length > 0 ? ` (${masteredCount}/${routeNodes.length})` : ""}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -1806,23 +1801,21 @@ export default function App() {
             <span>资料库 ({materials.length})</span>
           </button>
 
-          {view === "canvas" && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuickAskOpen(false);
-                setActiveDrawer((d) => (d === "inbox" ? null : "inbox"));
-              }}
-              className={`rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 ${
-                activeDrawer === "inbox"
-                  ? "bg-[#1b6fc2] text-white"
-                  : "text-[#3a4d60] hover:bg-[#dce9f6]/70"
-              }`}
-            >
-              <Inbox className="w-3.5 h-3.5" />
-              <span>收集盒 ({archivedCount})</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setQuickAskOpen(false);
+              setActiveDrawer((d) => (d === "inbox" ? null : "inbox"));
+            }}
+            className={`rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 ${
+              activeDrawer === "inbox"
+                ? "bg-[#1b6fc2] text-white"
+                : "text-[#3a4d60] hover:bg-[#dce9f6]/70"
+            }`}
+          >
+            <Inbox className="w-3.5 h-3.5" />
+            <span>收集盒 ({archivedCount})</span>
+          </button>
         </div>
       </div>
     </div>

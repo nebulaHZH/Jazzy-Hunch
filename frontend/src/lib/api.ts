@@ -83,6 +83,34 @@ export async function getMaterialContent(materialId: number): Promise<MaterialCo
   return (await res.json()) as MaterialContentResult;
 }
 
+export interface MaterialOutlineResult {
+  material_id: number;
+  filename: string;
+  cards: {
+    key: string;
+    kind: "concept" | "variable" | "tutor";
+    title: string;
+    body: string;
+    code: string;
+    tag: string;
+  }[];
+  edges: {
+    from_key: string;
+    to_key: string;
+    style: "solid" | "dashed" | "flow";
+  }[];
+}
+
+export async function generateMaterialOutline(
+  materialId: number,
+): Promise<MaterialOutlineResult> {
+  const res = await fetch(apiUrl(`/api/materials/${materialId}/outline`), {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return (await res.json()) as MaterialOutlineResult;
+}
+
 function formatShortTime(iso: string): string {
   if (!iso) return "";
   const dt = new Date(iso);

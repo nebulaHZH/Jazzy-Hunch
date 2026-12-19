@@ -36,6 +36,8 @@ export interface CanvasNode {
   width: number;
   tilt?: number;
   materialId?: number;
+  sourceKey?: string;
+  sourceBlockIndex?: number;
   streaming?: boolean;
   tools?: ToolTraceItem[];
   archived?: boolean;
@@ -49,8 +51,6 @@ export interface CanvasEdge {
   label?: string;
 }
 
-export type WorkspaceView = "canvas" | "book" | "deck";
-
 export interface MarginHighlight {
   id: string;
   sourceKey: string;
@@ -59,29 +59,13 @@ export interface MarginHighlight {
   color: "blue" | "mint" | "amber";
 }
 
-export interface MarginAnnotation {
-  id: string;
-  sourceKey: string;
-  blockIndex: number;
-  quote: string;
-  kind: "question" | "quiz" | "note";
-  title: string;
-  body: string;
-  streaming?: boolean;
-  tools?: ToolTraceItem[];
-  pinnedNodeId?: string;
-  createdAt: string;
-}
-
 export interface CanvasBoard {
   id: string;
   title: string;
   nodes: CanvasNode[];
   edges: CanvasEdge[];
-  annotations: MarginAnnotation[];
   highlights: MarginHighlight[];
   bookSourceKey: string;
-  deckIndex: number;
   pan: { x: number; y: number };
   zoom: number;
   isDemo?: boolean;

@@ -52,6 +52,7 @@ def get_teacher_agent(
 
 
 def get_material_service(
+    request: Request,
     file_repo: FileRepository = Depends(get_file_repo),
     file_storage: FileStorage = Depends(get_file_storage),
 ) -> MaterialService:
@@ -59,6 +60,7 @@ def get_material_service(
     return MaterialService(
         file_repo=file_repo,
         file_storage=file_storage,
+        outline_agent=getattr(request.app.state, "outline_agent", None),
     )
 
 

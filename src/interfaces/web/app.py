@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from src.agent.outline import create_outline_agent
 from src.agent.teacher import create_model, create_teacher_agent
 from src.errors import AppError
 from src.interfaces.web.routers import chat, materials, plans, students
@@ -39,6 +40,7 @@ async def lifespan(app: FastAPI):
         model_name=os.getenv("LLM_MODEL", "deepseek-chat").strip(),
     )
     app.state.teacher_agent = create_teacher_agent(model)
+    app.state.outline_agent = create_outline_agent(model)
     yield
 
 
