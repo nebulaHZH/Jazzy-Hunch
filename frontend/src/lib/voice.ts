@@ -1,12 +1,31 @@
 /**
  * 浏览器原生语音工具（零后端依赖）：
- * - TTS: 按句子流式朗读老师回复，自动剥离 Markdown / 代码块 / Mermaid
+ * - TTS: 支持枚举/优选自然中文语音、切换声音、调语速/音调、试听与按句流式朗读
  * - STT: Web Speech API（仅在 HTTPS 或 localhost 下可用，HTTP 环境友好降级）
  */
 
+export interface VoiceSettings {
+  enabled: boolean;
+  voiceURI: string;
+  rate: number;
+  pitch: number;
+}
+
+export interface VoiceOption {
+  voiceURI: string;
+  name: string;
+  lang: string;
+  isNatural: boolean;
+  isLocal: boolean;
+}
+
+const NATURAL_PATTERN = /natural|neural|online|xiaoxiao|xiaoyi|yunxi|yunjian|yunxia|yunyang|google/i;
+
 export function cleanForSpeech(raw: string): string {
   return raw
-    .replace(/```[\s\S]*?```/g, "，我把这部分写在下面的手账里了。")
+    .replace(/```scratchpad[\s\S]*?```/gi, "，我给你摊了张草稿纸。")
+    .replace(/```mermaid[\s\S]*?```/gi, "，图我画在眼前了。")
+    .replace(/```[\s\S]*?```/g, "，代码我放你面前了。")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\*([^*]+)\*/g, "$1")
@@ -16,9 +35,61 @@ export function cleanForSpeech(raw: string): string {
     .trim();
 }
 
+/** 去除已提取成舞台道具的代码块，保留纯粹适合口语展示的字幕文本 */
+export function stripPropBlocks(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?(?:```|$)/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function listChineseVoices(): VoiceOption[] {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return [];
+  const all = window.speechSynthesis.getVoices();
+  const zh = all.filter((v) => v.lang.toLowerCase().startsWith("zh"));
+  const list = (zh.length > 0 ? zh : all).map((v) => ({
+    voiceURI: v.voiceURI,
+    name: v.name,
+    lang: v.lang,
+    isNatural: NATURAL_PATTERN.test(v.name),
+    isLocal: v.localService,
+  }));
+  list.sort((a, b) => {
+    if (a.isNatural !== b.isNatural) return a.isNatural ? -1 : 1;
+    const aCN = a.lang.toLowerCase().includes("cn") ? 0 : 1;
+    const bCN = b.lang.toLowerCase().includes("cn") ? 0 : 1;
+    if (aCN !== bCN) return aCN - bCN;
+    return a.name.localeCompare(b.name, "zh-CN");
+  });
+  return list;
+}
+
+export function pickBestDefaultVoiceURI(options: VoiceOption[]): string {
+  return options[0]?.voiceURI ?? "";
+}
+
+export function previewVoice(settings: VoiceSettings): void {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance("嗨，用这个声音陪你边聊边学，听着还顺耳吗？");
+  utter.lang = "zh-CN";
+  utter.rate = settings.rate;
+  utter.pitch = settings.pitch;
+  if (settings.voiceURI) {
+    const found = window.speechSynthesis.getVoices().find((v) => v.voiceURI === settings.voiceURI);
+    if (found) utter.voice = found;
+  }
+  window.speechSynthesis.speak(utter);
+}
+
 export class SentenceSpeaker {
   private buffer = "";
-  private enabled = true;
+  private settings: VoiceSettings = {
+    enabled: true,
+    voiceURI: "",
+    rate: 1.0,
+    pitch: 1.0,
+  };
   private onSpeakingChange?: (speaking: boolean) => void;
   private activeCount = 0;
 
@@ -26,36 +97,37 @@ export class SentenceSpeaker {
     this.onSpeakingChange = onSpeakingChange;
   }
 
-  setEnabled(enabled: boolean): void {
-    this.enabled = enabled;
-    if (!enabled) this.stop();
+  updateSettings(next: VoiceSettings): void {
+    const wasEnabled = this.settings.enabled;
+    this.settings = next;
+    if (wasEnabled && !next.enabled) this.stop();
   }
 
   isSupported(): boolean {
     return typeof window !== "undefined" && "speechSynthesis" in window;
   }
 
-  private pickChineseVoice(): SpeechSynthesisVoice | null {
+  private resolveVoice(): SpeechSynthesisVoice | null {
     if (!this.isSupported()) return null;
     const voices = window.speechSynthesis.getVoices();
-    const preferred = voices.find(
-      (v) =>
-        v.lang.toLowerCase().startsWith("zh") &&
-        /xiaoxiao|xiaoyi|yunxi|natural|neural|google/i.test(v.name),
-    );
-    return preferred ?? voices.find((v) => v.lang.toLowerCase().startsWith("zh")) ?? null;
+    if (this.settings.voiceURI) {
+      const exact = voices.find((v) => v.voiceURI === this.settings.voiceURI);
+      if (exact) return exact;
+    }
+    const zh = voices.filter((v) => v.lang.toLowerCase().startsWith("zh"));
+    return zh.find((v) => NATURAL_PATTERN.test(v.name)) ?? zh[0] ?? null;
   }
 
   private enqueue(rawSentence: string): void {
-    if (!this.enabled || !this.isSupported()) return;
+    if (!this.settings.enabled || !this.isSupported()) return;
     const text = cleanForSpeech(rawSentence);
     if (!text || text.length < 2) return;
 
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = "zh-CN";
-    utter.rate = 1.04;
-    utter.pitch = 1.0;
-    const voice = this.pickChineseVoice();
+    utter.rate = this.settings.rate;
+    utter.pitch = this.settings.pitch;
+    const voice = this.resolveVoice();
     if (voice) utter.voice = voice;
 
     utter.onstart = () => {
@@ -72,12 +144,11 @@ export class SentenceSpeaker {
     window.speechSynthesis.speak(utter);
   }
 
-  /** 按句切分流式增量文本（避开代码块内部内容）。 */
   pushDelta(delta: string): void {
-    if (!this.enabled || !this.isSupported()) return;
+    if (!this.settings.enabled || !this.isSupported()) return;
     this.buffer += delta;
 
-    // 代码块未闭合时暂缓吐出，避免把代码符号读出来
+    // 代码块未闭合时暂缓吐出
     const fenceCount = (this.buffer.match(/```/g) ?? []).length;
     if (fenceCount % 2 === 1) return;
 
