@@ -2,7 +2,8 @@
 __pycache__/
 *.pyc
 .env
-data/
+/data/
 .pytest_cache/
 frontend/node_modules/
 frontend/dist/
+frontend/*.tsbuildinfo
