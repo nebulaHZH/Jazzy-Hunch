@@ -61,6 +61,7 @@ def get_material_service(
         file_repo=file_repo,
         file_storage=file_storage,
         outline_agent=getattr(request.app.state, "outline_agent", None),
+        card_coach_agent=getattr(request.app.state, "card_coach_agent", None),
     )
 
 

@@ -191,6 +191,7 @@ export function MarginBookDrawer({
 
   return (
     <aside
+      data-scroll-lock
       onPointerDown={(e) => e.stopPropagation()}
       className="fixed top-[68px] bottom-[84px] left-5 z-30 w-[min(460px,calc(100vw-40px))] glass-card-hero rounded-3xl flex flex-col overflow-hidden"
     >

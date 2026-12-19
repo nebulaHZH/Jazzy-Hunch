@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.agent.outline import OUTLINE_MAX_CHARS, MaterialOutline
+from src.agent.outline import OUTLINE_MAX_CHARS, CardDeepDive, MaterialOutline
 from src.domain.models import Files
 from src.errors import (
     MaterialEmptyError,
@@ -32,11 +32,13 @@ class MaterialService:
         file_storage: FileStorage,
         max_upload_bytes: int = MAX_UPLOAD_BYTES,
         outline_agent: Any | None = None,
+        card_coach_agent: Any | None = None,
     ) -> None:
         self.file_repo = file_repo
         self.file_storage = file_storage
         self.max_upload_bytes = max_upload_bytes
         self.outline_agent = outline_agent
+        self.card_coach_agent = card_coach_agent
 
     def upload_material(self, filename: str, raw_bytes: bytes) -> Files:
         """校验并保存上传文件，写入元数据记录。"""
@@ -108,7 +110,8 @@ class MaterialService:
             raise OutlineGenerationError(f"AI 拆解资料失败：{exc}") from exc
 
         outline: MaterialOutline = result.output
-        valid_keys = {c.key for c in outline.cards}
+        sorted_cards = sorted(outline.cards, key=lambda c: c.order)[:5]
+        valid_keys = {c.key for c in sorted_cards}
         filtered_edges = [
             edge
             for edge in outline.edges
@@ -116,4 +119,44 @@ class MaterialService:
             and edge.to_key in valid_keys
             and edge.from_key != edge.to_key
         ]
-        return record, MaterialOutline(cards=outline.cards[:6], edges=filtered_edges[:8])
+        return record, MaterialOutline(cards=sorted_cards, edges=filtered_edges[:6])
+
+    async def generate_card_detail(
+        self,
+        title: str,
+        body: str,
+        code: str = "",
+        material_id: int | None = None,
+    ) -> CardDeepDive:
+        """为点击的知识卡生成详细讲解与 1~2 个检验问题。"""
+        if self.card_coach_agent is None:
+            raise OutlineGenerationError("卡片详解生成能力尚未初始化")
+
+        clean_title = title.strip()
+        if not clean_title:
+            raise MaterialEmptyError("卡片标题不能为空")
+
+        parts = [f"知识卡标题：{clean_title}", f"卡片摘要：{body.strip()}"]
+        if code.strip():
+            parts.append(f"相关代码：\n{code.strip()}")
+
+        if material_id is not None:
+            try:
+                record, text, _ = self.get_material_content(material_id)
+                if text.strip():
+                    parts.append(
+                        f"参考资料《{record.name}》（节选）：\n{text[:OUTLINE_MAX_CHARS]}"
+                    )
+            except (MaterialNotFoundError, MaterialEmptyError):
+                # 关联资料已移除时仍基于卡片本身内容生成讲解
+                pass
+
+        prompt = "\n\n".join(parts)
+        try:
+            result = await self.card_coach_agent.run(prompt)
+        except Exception as exc:
+            raise OutlineGenerationError(f"生成卡片详解失败：{exc}") from exc
+
+        deep_dive: CardDeepDive = result.output
+        clean_questions = [q.strip() for q in deep_dive.questions if q.strip()][:2]
+        return CardDeepDive(detail=deep_dive.detail.strip(), questions=clean_questions)

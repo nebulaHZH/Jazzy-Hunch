@@ -126,49 +126,44 @@ export function computePanToReveal(params: {
 }
 
 /**
- * 为 AI 拆解出的 4~6 张骨架卡片计算干净、无重叠的横向星形布局。
+ * 为 AI 拆解出的 4~5 张学习地图卡片计算按顺序左→右推进的无重叠布局。
  */
 export function computeOutlinePositions(params: {
   existingNodes: CanvasNode[];
   heights: Record<string, number>;
-  cards: { kind: "concept" | "variable" | "tutor"; body: string; code?: string }[];
+  cards: { kind: "concept" | "variable"; body: string; code?: string }[];
   anchorX: number;
   anchorY: number;
 }): { x: number; y: number }[] {
   const occupied = getOccupiedRects(params.existingNodes, params.heights);
-  // 若已有卡片，把整组骨架放到当前右侧空白区域，确保零碰撞
   const startX =
     occupied.length > 0
-      ? Math.max(params.anchorX, Math.max(...occupied.map((r) => r.x + r.w)) + 64)
+      ? Math.max(params.anchorX, Math.max(...occupied.map((r) => r.x + r.w)) + 76)
       : params.anchorX;
   const startY = Math.max(96, params.anchorY);
 
-  const slots: { x: number; y: number }[] = [
-    { x: startX, y: startY + 20 },
-    { x: startX + 350, y: startY },
-    { x: startX + 350, y: startY + 230 },
-    { x: startX + 700, y: startY + 18 },
-    { x: startX + 700, y: startY + 250 },
-    { x: startX + 350, y: startY + 460 },
+  // 两行清爽学习地图：主线卡沿第一行左→右展开，延伸/避坑卡错落放在下方
+  const mainSlots: { x: number; y: number }[] = [
+    { x: startX, y: startY },
+    { x: startX + 360, y: startY },
+    { x: startX + 720, y: startY },
+    { x: startX + 360, y: startY + 235 },
+    { x: startX + 720, y: startY + 235 },
   ];
 
-  // tutor 卡优先摆到最右侧视觉收尾位置
   const placed: CanvasNode[] = [...params.existingNodes];
   return params.cards.map((card, idx) => {
-    const isTutor = card.kind === "tutor";
-    const slot = slots[Math.min(idx, slots.length - 1)];
-    const preferredX = isTutor ? startX + 700 : slot.x;
-    const preferredY = isTutor ? startY + 120 : slot.y;
-    const width = isTutor ? 320 : 284;
+    const slot = mainSlots[Math.min(idx, mainSlots.length - 1)];
+    const width = 280;
     const height = estimateNodeHeight({ body: card.body, code: card.code });
     const pos = findOpenSlot({
       nodes: placed,
       heights: params.heights,
       width,
       height,
-      preferredX,
-      preferredY,
-      gap: 32,
+      preferredX: slot.x,
+      preferredY: slot.y,
+      gap: 48,
       minY: 88,
     });
     placed.push({
@@ -177,7 +172,7 @@ export function computeOutlinePositions(params: {
       title: "",
       body: card.body,
       code: card.code,
-      status: "active",
+      status: "draft",
       x: pos.x,
       y: pos.y,
       width,

@@ -6,6 +6,7 @@ export const INITIAL_NODES: CanvasNode[] = [
     kind: "concept",
     title: "函数作用域 · 厨房关门",
     body: "外层函数就像厨房，门关上后，里面的食材外面看不见，但做好的菜还在。",
+    order: 1,
     status: "mastered",
     x: 52,
     y: 112,
@@ -18,6 +19,7 @@ export const INITIAL_NODES: CanvasNode[] = [
     body: "内层函数记住了外层函数的变量，即使外层函数已经执行结束，这份记忆依然鲜活。",
     code: "def make_counter():\n    count = 0\n    return lambda: (count := count + 1)",
     tag: "来自 02_函数.md",
+    order: 2,
     status: "active",
     x: 400,
     y: 108,
@@ -28,6 +30,7 @@ export const INITIAL_NODES: CanvasNode[] = [
     kind: "note",
     title: "我的外卖小哥例子",
     body: "外卖员临走把热汤装进保温杯，人走了，汤还是热的 🍲",
+    order: 3,
     status: "mastered",
     x: 52,
     y: 344,
@@ -64,6 +67,7 @@ export const INITIAL_NODES: CanvasNode[] = [
     title: "lambda 延迟绑定",
     body: "只记住了变量名 i，没有记住创建那一刻的数值。",
     tag: "概念卡",
+    order: 4,
     status: "draft",
     x: 345,
     y: 500,
@@ -76,6 +80,7 @@ export const INITIAL_NODES: CanvasNode[] = [
     title: "循环变量 i",
     body: "当循环跑完结束时，i 已经停在了 2。",
     tag: "变量卡",
+    order: 5,
     status: "draft",
     x: 785,
     y: 500,
@@ -85,10 +90,10 @@ export const INITIAL_NODES: CanvasNode[] = [
 ];
 
 export const INITIAL_EDGES: CanvasEdge[] = [
-  { id: "e_scope_closure", from: "node_scope", to: "node_closure", style: "solid" },
-  { id: "e_analogy_closure", from: "node_analogy", to: "node_closure", style: "dashed" },
-  { id: "e_closure_tutor", from: "node_closure", to: "node_tutor", style: "flow" },
-  { id: "e_closure_lambda", from: "node_closure", to: "node_lambda", style: "dashed" },
+  { id: "e_scope_closure", from: "node_scope", to: "node_closure", style: "solid", label: "前置概念" },
+  { id: "e_analogy_closure", from: "node_analogy", to: "node_closure", style: "dashed", label: "生活类比" },
+  { id: "e_closure_tutor", from: "node_closure", to: "node_tutor", style: "flow", label: "追问检验" },
+  { id: "e_closure_lambda", from: "node_closure", to: "node_lambda", style: "dashed", label: "常见误区" },
 ];
 
 export const DEMO_READING_MARKDOWN = `# 2.3 闭包与自由变量

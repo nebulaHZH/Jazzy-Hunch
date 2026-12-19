@@ -88,7 +88,8 @@ export interface MaterialOutlineResult {
   filename: string;
   cards: {
     key: string;
-    kind: "concept" | "variable" | "tutor";
+    order: number;
+    kind: "concept" | "variable";
     title: string;
     body: string;
     code: string;
@@ -97,7 +98,8 @@ export interface MaterialOutlineResult {
   edges: {
     from_key: string;
     to_key: string;
-    style: "solid" | "dashed" | "flow";
+    label: string;
+    style: "solid" | "dashed";
   }[];
 }
 
@@ -109,6 +111,31 @@ export async function generateMaterialOutline(
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return (await res.json()) as MaterialOutlineResult;
+}
+
+export interface CardDetailResult {
+  detail: string;
+  questions: string[];
+}
+
+export async function generateCardDetail(params: {
+  title: string;
+  body: string;
+  code?: string;
+  materialId?: number;
+}): Promise<CardDetailResult> {
+  const res = await fetch(apiUrl("/api/materials/card-detail"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: params.title,
+      body: params.body,
+      code: params.code ?? "",
+      material_id: params.materialId ?? null,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return (await res.json()) as CardDetailResult;
 }
 
 function formatShortTime(iso: string): string {

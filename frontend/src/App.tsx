@@ -27,6 +27,7 @@ import {
   createStudent,
   deleteStudent,
   formatBytes,
+  generateCardDetail,
   generateMaterialOutline,
   listMaterials,
   listStudents,
@@ -180,6 +181,8 @@ export default function App() {
   const [bookOpen, setBookOpen] = useState(false);
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
   const [focusFeedbackMap, setFocusFeedbackMap] = useState<Record<string, FocusFeedback>>({});
+  const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
+  const [detailErrorMap, setDetailErrorMap] = useState<Record<string, string>>({});
   const [outliningMaterialId, setOutliningMaterialId] = useState<number | null>(null);
 
   const [students, setStudents] = useState<Student[]>([]);
@@ -201,6 +204,7 @@ export default function App() {
   const [fileDragOver, setFileDragOver] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: "info" | "error" | "ok" } | null>(null);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const dropInputRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -208,6 +212,8 @@ export default function App() {
     () => boards.find((b) => b.id === activeBoardId) ?? boards[0],
     [boards, activeBoardId],
   );
+  const activeBoardRef = useRef<CanvasBoard>(activeBoard);
+  activeBoardRef.current = activeBoard;
   const nodes = activeBoard.nodes;
   const edges = activeBoard.edges;
   const pan = activeBoard.pan;
@@ -680,12 +686,13 @@ export default function App() {
     [activeBoard.id, activeBoard.nodes, leftInset, nodeHeights, pan.x, pan.y, showToast, spawnTutorStream, updateBoard, zoom],
   );
 
-  // AI 拆解资料为 4~6 张排好不重叠的骨架卡片 + 关联边
+  // AI 拆解资料为 4~5 张按顺序编号、带关系词箭头的学习地图（重拆时替换旧骨架，杜绝重复）
   const handleOutlineMaterial = useCallback(
     async (materialId: number, anchorNode?: CanvasNode) => {
+      if (outliningMaterialId === materialId) return;
       const targetBoardId = activeBoard.id;
       setOutliningMaterialId(materialId);
-      showToast("小灵正在把资料拆成知识骨架，请稍候…", "info");
+      showToast("小灵正在梳理 4~5 张有序学习地图…", "info");
 
       try {
         const outline = await generateMaterialOutline(materialId);
@@ -695,14 +702,27 @@ export default function App() {
         }
 
         const stamp = Date.now();
-        const anchorX = anchorNode
-          ? anchorNode.x + anchorNode.width + 64
-          : Math.round((leftInset + 48 - pan.x) / zoom);
-        const anchorY = anchorNode ? anchorNode.y : Math.round((104 - pan.y) / zoom);
+        const prefix = `sk_${materialId}_`;
 
         updateBoard(targetBoardId, (b) => {
+          // 移除该资料之前生成的旧骨架卡及其边，保留手动便签和资料卡
+          const removedIds = new Set(
+            b.nodes.filter((n) => n.id.startsWith(prefix)).map((n) => n.id),
+          );
+          const keptNodes = b.nodes.filter((n) => !removedIds.has(n.id));
+          const keptEdges = b.edges.filter(
+            (e) => !removedIds.has(e.from) && !removedIds.has(e.to),
+          );
+
+          const matNode =
+            anchorNode ?? keptNodes.find((n) => !n.archived && n.materialId === materialId);
+          const anchorX = matNode
+            ? matNode.x + matNode.width + 72
+            : Math.round((leftInset + 56 - b.pan.x) / b.zoom);
+          const anchorY = matNode ? matNode.y : Math.round((108 - b.pan.y) / b.zoom);
+
           const positions = computeOutlinePositions({
-            existingNodes: b.nodes,
+            existingNodes: keptNodes,
             heights: nodeHeights,
             cards: outline.cards,
             anchorX,
@@ -710,32 +730,32 @@ export default function App() {
           });
           const keyToId = new Map<string, string>();
           const newNodes: CanvasNode[] = outline.cards.map((card, idx) => {
-            const id = `sk_${materialId}_${stamp}_${idx}`;
+            const id = `${prefix}${stamp}_${idx}`;
             keyToId.set(card.key, id);
             return {
               id,
               kind: card.kind,
+              order: card.order || idx + 1,
               title: extractPlainTitle(card.title, 16),
               body: card.body,
               code: card.code || undefined,
-              tag: card.tag || (card.kind === "tutor" ? "开场追问" : "AI 骨架"),
-              status: card.kind === "tutor" ? "active" : "draft",
+              tag: card.tag || (card.kind === "variable" ? "延伸" : "主线"),
+              status: "draft",
               x: positions[idx].x,
               y: positions[idx].y,
-              width: card.kind === "tutor" ? 320 : 284,
+              width: 280,
               materialId,
               sourceKey: `mat:${materialId}`,
             };
           });
 
           const newEdges: CanvasEdge[] = [];
-          const matNode =
-            anchorNode ?? b.nodes.find((n) => !n.archived && n.materialId === materialId);
           if (matNode && newNodes[0]) {
             newEdges.push({
               id: `e_${matNode.id}_${newNodes[0].id}`,
               from: matNode.id,
               to: newNodes[0].id,
+              label: "从这开始",
               style: "solid",
             });
           }
@@ -747,6 +767,7 @@ export default function App() {
               id: `e_${from}_${to}_${stamp}`,
               from,
               to,
+              label: edge.label || "下一步",
               style: edge.style,
             });
           }
@@ -755,13 +776,13 @@ export default function App() {
           return {
             ...b,
             updatedAt: new Date().toISOString(),
-            nodes: [...b.nodes, ...newNodes],
-            edges: [...b.edges, ...newEdges],
+            nodes: [...keptNodes, ...newNodes],
+            edges: [...keptEdges, ...newEdges],
             pan: first
               ? computePanToReveal({
                   x: first.x,
                   y: first.y,
-                  width: Math.min(720, 620),
+                  width: 680,
                   height: 360,
                   zoom: b.zoom,
                   pan: b.pan,
@@ -771,7 +792,10 @@ export default function App() {
           };
         });
 
-        showToast(`已生成 ${outline.cards.length} 张知识骨架卡，可自由删改或点开闯关`, "ok");
+        showToast(
+          `已生成 ${outline.cards.length} 张有序知识卡，点击任意一张查看详解与检验题`,
+          "ok",
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         showToast(`自动拆骨架失败：${msg}`, "error");
@@ -779,7 +803,46 @@ export default function App() {
         setOutliningMaterialId(null);
       }
     },
-    [activeBoard.id, leftInset, nodeHeights, pan.x, pan.y, showToast, updateBoard, zoom],
+    [activeBoard.id, leftInset, nodeHeights, outliningMaterialId, showToast, updateBoard],
+  );
+
+  // 点击卡片弹出时，自动生成并缓存详细讲解与 1~2 个检验问题
+  const handleLoadCardDetail = useCallback(
+    async (node: CanvasNode, force = false) => {
+      if (!force && node.detail && node.questions && node.questions.length > 0) return;
+      const targetBoardId = activeBoard.id;
+      setLoadingDetailId(node.id);
+      setDetailErrorMap((prev) => {
+        if (!prev[node.id]) return prev;
+        const next = { ...prev };
+        delete next[node.id];
+        return next;
+      });
+
+      try {
+        const res = await generateCardDetail({
+          title: node.title,
+          body: node.body,
+          code: node.code,
+          materialId: node.materialId,
+        });
+        updateBoard(targetBoardId, (b) => ({
+          ...b,
+          updatedAt: new Date().toISOString(),
+          nodes: b.nodes.map((n) =>
+            n.id === node.id
+              ? { ...n, detail: res.detail, questions: res.questions }
+              : n,
+          ),
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setDetailErrorMap((prev) => ({ ...prev, [node.id]: msg }));
+      } finally {
+        setLoadingDetailId((cur) => (cur === node.id ? null : cur));
+      }
+    },
+    [activeBoard.id, updateBoard],
   );
 
   // 专注闯关大卡：再讲浅一点 / 费曼交卷批改
@@ -1224,10 +1287,18 @@ export default function App() {
 
   const handleZoomBy = useCallback(
     (delta: number) => {
-      updateBoard(activeBoard.id, (b) => ({
-        ...b,
-        zoom: Math.max(0.6, Math.min(1.5, Number((b.zoom + delta).toFixed(2)))),
-      }));
+      updateBoard(activeBoard.id, (b) => {
+        const nextZoom = Math.max(0.45, Math.min(1.8, Number((b.zoom + delta).toFixed(2))));
+        const cx = window.innerWidth / 2;
+        const cy = window.innerHeight / 2;
+        const worldX = (cx - b.pan.x) / b.zoom;
+        const worldY = (cy - b.pan.y) / b.zoom;
+        return {
+          ...b,
+          zoom: nextZoom,
+          pan: { x: Math.round(cx - worldX * nextZoom), y: Math.round(cy - worldY * nextZoom) },
+        };
+      });
     },
     [activeBoard.id, updateBoard],
   );
@@ -1254,21 +1325,55 @@ export default function App() {
     panDrag.current = null;
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (focusedNodeId) return;
-    if (e.ctrlKey || e.metaKey) {
+  // 使用原生非 passive wheel 监听：彻底阻止 Ctrl+滚轮/触控板捏合放大整个浏览器，并隔离抽屉内滚动
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inScrollablePanel = Boolean(
+        target?.closest("[data-scroll-lock], pre, textarea"),
+      );
+
+      // 在旁注书、抽屉、弹窗、代码块内：放行自身滚动，绝不拖动背景画布；但仍拦截 Ctrl+滚轮防止整页缩放
+      if (inScrollablePanel) {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+        }
+        return;
+      }
+
       e.preventDefault();
-      updateBoard(activeBoard.id, (b) => ({
-        ...b,
-        zoom: Math.max(0.6, Math.min(1.5, Number((b.zoom - e.deltaY * 0.0012).toFixed(2)))),
-      }));
-    } else {
-      updateBoard(activeBoard.id, (b) => ({
-        ...b,
-        pan: { x: b.pan.x - e.deltaX * 0.6, y: b.pan.y - e.deltaY * 0.6 },
-      }));
-    }
-  };
+      const board = activeBoardRef.current;
+
+      if (e.ctrlKey || e.metaKey) {
+        const nextZoom = Math.max(
+          0.45,
+          Math.min(1.8, Number((board.zoom * Math.exp(-e.deltaY * 0.002)).toFixed(3))),
+        );
+        if (nextZoom === board.zoom) return;
+        // 以鼠标当前位置为锚点缩放，画面不飞跑
+        const worldX = (e.clientX - board.pan.x) / board.zoom;
+        const worldY = (e.clientY - board.pan.y) / board.zoom;
+        const nextPan = {
+          x: Math.round(e.clientX - worldX * nextZoom),
+          y: Math.round(e.clientY - worldY * nextZoom),
+        };
+        updateBoard(board.id, (b) => ({ ...b, zoom: nextZoom, pan: nextPan }));
+      } else {
+        const dx = e.deltaMode === 1 ? e.deltaX * 28 : e.deltaX;
+        const dy = e.deltaMode === 1 ? e.deltaY * 28 : e.deltaY;
+        updateBoard(board.id, (b) => ({
+          ...b,
+          pan: { x: Math.round(b.pan.x - dx), y: Math.round(b.pan.y - dy) },
+        }));
+      }
+    };
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [updateBoard]);
 
   const handleFileDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -1285,6 +1390,7 @@ export default function App() {
 
   return (
     <div
+      ref={rootRef}
       className="relative w-screen h-screen overflow-hidden"
       onDragOver={(e) => {
         e.preventDefault();
@@ -1295,7 +1401,6 @@ export default function App() {
         setFileDragOver(false);
       }}
       onDrop={handleFileDrop}
-      onWheel={handleWheel}
     >
       <input
         ref={dropInputRef}
@@ -1500,16 +1605,37 @@ export default function App() {
         onFocusNode={handleFocusNodePan}
       />
 
-      {/* 专注闯关大卡覆盖层（点任意卡片右上角或底栏「闯关」打开） */}
+      {/* 专注闯关大卡覆盖层（点任意卡片弹出详解与 1~2 个检验问题） */}
       <FocusCardOverlay
         board={activeBoard}
         focusedNodeId={focusedNodeId}
         feedbackMap={focusFeedbackMap}
+        loadingDetailId={loadingDetailId}
+        detailErrorMap={detailErrorMap}
         onClose={() => setFocusedNodeId(null)}
         onSelectNodeId={setFocusedNodeId}
         onSetNodeStatus={handleSetNodeStatus}
+        onLoadCardDetail={(node, force) => void handleLoadCardDetail(node, force)}
         onRequestCardCoach={handleRequestCardCoach}
       />
+
+      {/* 右下角极简线条图例（只在画布有连线时轻声提示） */}
+      {edges.length > 0 && visibleNodes.length > 0 && (
+        <div className="pointer-events-none hidden lg:flex fixed bottom-5 right-6 z-20 glass-pill rounded-full px-3 py-1.5 items-center gap-3 text-[11px] text-[#4b5f73]">
+          <span className="inline-flex items-center gap-1">
+            <span className="w-4 h-0.5 bg-[#2b78c5] rounded-full" />
+            主线顺序
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-4 border-t-2 border-dashed border-[#7c94ad]" />
+            补充/避坑
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-4 h-0.5 bg-[#16a976] rounded-full" />
+            已掌握
+          </span>
+        </div>
+      )}
 
       {/* 顶部左：主题画布切换器 + 新建 */}
       <div className="fixed top-5 left-7 z-30 flex items-center gap-2">

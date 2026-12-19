@@ -21,6 +21,8 @@
     height: 100%;
     margin: 0;
     padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
     font-family: var(--font-sans);
     background: linear-gradient(145deg, #f5f9ff 0%, #ebf2f9 48%, #f1f8f6 100%);
     color: var(--color-ocean);

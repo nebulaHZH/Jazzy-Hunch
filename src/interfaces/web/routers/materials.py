@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from src.errors import MaterialNoNameError
 from src.interfaces.web.deps import get_material_service
 from src.interfaces.web.schemas.material import (
+    CardDetailRequest,
+    CardDetailResponse,
     MaterialContentResponse,
     MaterialListItem,
     MaterialOutlineResponse,
@@ -71,6 +73,24 @@ async def generate_material_outline(
         filename=record.name,
         cards=[OutlineCardItem(**card.model_dump()) for card in outline.cards],
         edges=[OutlineEdgeItem(**edge.model_dump()) for edge in outline.edges],
+    )
+
+
+@router.post("/card-detail", response_model=CardDetailResponse)
+async def generate_card_detail(
+    payload: CardDetailRequest,
+    service: MaterialService = Depends(get_material_service),
+) -> CardDetailResponse:
+    """为单张知识卡生成详细讲解与 1~2 个检验问题。"""
+    deep_dive = await service.generate_card_detail(
+        title=payload.title,
+        body=payload.body,
+        code=payload.code,
+        material_id=payload.material_id,
+    )
+    return CardDetailResponse(
+        detail=deep_dive.detail,
+        questions=deep_dive.questions,
     )
 
 

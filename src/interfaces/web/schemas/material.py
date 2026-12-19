@@ -36,7 +36,8 @@ class OutlineCardItem(BaseModel):
     """Single generated skeleton card for the knowledge canvas."""
 
     key: str
-    kind: Literal["concept", "variable", "tutor"]
+    order: int = 1
+    kind: Literal["concept", "variable"]
     title: str
     body: str
     code: str = ""
@@ -48,7 +49,8 @@ class OutlineEdgeItem(BaseModel):
 
     from_key: str
     to_key: str
-    style: Literal["solid", "dashed", "flow"] = "solid"
+    label: str = "下一步"
+    style: Literal["solid", "dashed"] = "solid"
 
 
 class MaterialOutlineResponse(BaseModel):
@@ -58,3 +60,19 @@ class MaterialOutlineResponse(BaseModel):
     filename: str
     cards: list[OutlineCardItem]
     edges: list[OutlineEdgeItem]
+
+
+class CardDetailRequest(BaseModel):
+    """Request payload for expanding a card into detail plus check questions."""
+
+    title: str = Field(description="卡片标题")
+    body: str = Field(default="", description="卡片摘要")
+    code: str = Field(default="", description="可选代码片段")
+    material_id: int | None = Field(default=None, description="可选关联资料 ID")
+
+
+class CardDetailResponse(BaseModel):
+    """Expanded explanation and 1-2 comprehension questions for a card."""
+
+    detail: str = Field(description="详细讲解")
+    questions: list[str] = Field(description="1~2 个检验问题")

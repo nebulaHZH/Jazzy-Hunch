@@ -144,7 +144,14 @@ export function NodeCard({
     if (!dragState.current) return;
     const didMove = dragState.current.moved;
     dragState.current = null;
-    if (didMove) onDragEnd(node.id);
+    if (didMove) {
+      onDragEnd(node.id);
+      return;
+    }
+    // 轻点知识卡（非拖动、非编辑）直接弹出详细内容与自动检验问题
+    if (!editing && !isLinkMode && node.kind !== "tutor" && node.kind !== "material") {
+      onFocusCard(node);
+    }
   };
 
   const submitReply = () => {
@@ -209,6 +216,17 @@ export function NodeCard({
       {/* 顶栏徽章与悬停操作 */}
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <div className="flex items-center gap-1.5 flex-wrap">
+          {node.order !== undefined && node.kind !== "tutor" && node.kind !== "material" && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold font-mono ${
+                node.status === "mastered"
+                  ? "bg-[#26c48c] text-white"
+                  : "bg-[#0b1d2d] text-white"
+              }`}
+            >
+              {String(node.order).padStart(2, "0")}
+            </span>
+          )}
           {node.kind === "tutor" ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#d9ebff]/80 text-[#1b6fc2] text-[11px] font-medium">
               {node.streaming ? "小灵思考中…" : "小灵回应"}
@@ -323,7 +341,10 @@ export function NodeCard({
       ) : (
         <>
           <h3
-            onDoubleClick={() => setEditing(true)}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              setEditing(true);
+            }}
             className={`font-semibold text-[#0b1d2d] tracking-tight mb-1.5 ${
               isHero ? "text-[20px] leading-snug" : "text-[16px] leading-snug"
             }`}
@@ -331,10 +352,13 @@ export function NodeCard({
             {node.title}
           </h3>
           <p
-            onDoubleClick={() => setEditing(true)}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              setEditing(true);
+            }}
             className={`text-[#334659] whitespace-pre-wrap break-words select-text ${
               isHero ? "text-[14px] leading-relaxed" : "text-[13px] leading-relaxed"
-            }`}
+            } ${node.kind !== "tutor" && node.kind !== "material" ? "line-clamp-3" : ""}`}
           >
             {node.body
               ? renderInlineMarkdown(node.body, [], node.id)
@@ -457,6 +481,18 @@ export function NodeCard({
           >
             <ArrowUp className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* 知识卡底部轻量引导：提示点击弹出详解与问题 */}
+      {node.kind !== "tutor" && node.kind !== "material" && !editing && !isLinkMode && (
+        <div className="mt-3 pt-2 border-t border-[#e8eff6] flex items-center justify-between text-[11px] text-[#6b7e91] group-hover:text-[#1b6fc2] transition-colors">
+          <span>
+            {node.questions && node.questions.length > 0
+              ? `已生成 ${node.questions.length} 道检验题`
+              : "点击查看详解与出题"}
+          </span>
+          <span className="font-medium">精学 →</span>
         </div>
       )}
 

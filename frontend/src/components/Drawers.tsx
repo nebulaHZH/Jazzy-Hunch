@@ -136,6 +136,7 @@ export function Drawers({
 
   return (
     <div
+      data-scroll-lock
       className={`fixed z-40 glass-card-hero rounded-2xl p-5 max-w-[calc(100vw-32px)] max-h-[70vh] flex flex-col ${positionClass}`}
     >
       <div className="flex items-center justify-between mb-3.5 shrink-0">

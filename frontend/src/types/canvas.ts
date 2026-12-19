@@ -38,6 +38,9 @@ export interface CanvasNode {
   materialId?: number;
   sourceKey?: string;
   sourceBlockIndex?: number;
+  order?: number;
+  detail?: string;
+  questions?: string[];
   streaming?: boolean;
   tools?: ToolTraceItem[];
   archived?: boolean;
