@@ -1,4 +1,4 @@
-import type { StreamEvent, Student, UploadedMaterial } from "../types/canvas";
+import type { DeskActionPayload, StreamEvent, Student, UploadedMaterial } from "../types/desk";
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ?? "";
 
@@ -27,19 +27,6 @@ export async function createStudent(name: string, learningStyle: string): Promis
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, learning_style: learningStyle }),
-  });
-  if (!res.ok) throw new Error(await parseErrorMessage(res));
-  return (await res.json()) as Student;
-}
-
-export async function updateStudent(
-  studentId: number,
-  patch: { name?: string; learning_style?: string },
-): Promise<Student> {
-  const res = await fetch(apiUrl(`/api/students/${studentId}`), {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(patch),
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return (await res.json()) as Student;
@@ -83,73 +70,6 @@ export async function getMaterialContent(materialId: number): Promise<MaterialCo
   return (await res.json()) as MaterialContentResult;
 }
 
-export interface MaterialOutlineResult {
-  material_id: number;
-  filename: string;
-  cards: {
-    key: string;
-    order: number;
-    kind: "concept" | "variable";
-    title: string;
-    body: string;
-    code: string;
-    tag: string;
-  }[];
-  edges: {
-    from_key: string;
-    to_key: string;
-    label: string;
-    style: "solid" | "dashed";
-  }[];
-}
-
-export async function generateMaterialOutline(
-  materialId: number,
-): Promise<MaterialOutlineResult> {
-  const res = await fetch(apiUrl(`/api/materials/${materialId}/outline`), {
-    method: "POST",
-  });
-  if (!res.ok) throw new Error(await parseErrorMessage(res));
-  return (await res.json()) as MaterialOutlineResult;
-}
-
-export interface CardDetailResult {
-  detail: string;
-  questions: string[];
-}
-
-export async function generateCardDetail(params: {
-  title: string;
-  body: string;
-  code?: string;
-  materialId?: number;
-}): Promise<CardDetailResult> {
-  const res = await fetch(apiUrl("/api/materials/card-detail"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      title: params.title,
-      body: params.body,
-      code: params.code ?? "",
-      material_id: params.materialId ?? null,
-    }),
-  });
-  if (!res.ok) throw new Error(await parseErrorMessage(res));
-  return (await res.json()) as CardDetailResult;
-}
-
-function formatShortTime(iso: string): string {
-  if (!iso) return "";
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return iso.slice(0, 16);
-  return dt.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 export async function uploadMaterial(file: File): Promise<UploadedMaterial> {
   const form = new FormData();
   form.append("file", file);
@@ -167,6 +87,29 @@ export async function uploadMaterial(file: File): Promise<UploadedMaterial> {
     ...data,
     uploadedAt: formatShortTime(new Date().toISOString()),
   };
+}
+
+function tryExtractDeskAction(raw: unknown): DeskActionPayload | null {
+  if (!raw) return null;
+  let obj: Record<string, unknown> | null = null;
+  if (typeof raw === "object") {
+    obj = raw as Record<string, unknown>;
+  } else if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        obj = JSON.parse(trimmed) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    }
+  }
+  if (!obj) return null;
+  const kind = obj.desk_action;
+  if (kind === "code_lab" || kind === "scratchpad" || kind === "diagram" || kind === "reference") {
+    return obj as unknown as DeskActionPayload;
+  }
+  return null;
 }
 
 export interface StreamChatParams {
@@ -219,19 +162,44 @@ export async function streamChat({
       sepIndex = buffer.indexOf("\n\n");
 
       if (!block) continue;
-      const lines = block.split("\n");
-      for (const line of lines) {
+      for (const line of block.split("\n")) {
         if (!line.startsWith("data:")) continue;
         const raw = line.slice(5).trim();
         if (!raw) continue;
         try {
-          onEvent(JSON.parse(raw) as StreamEvent);
+          const parsed = JSON.parse(raw) as StreamEvent;
+          onEvent(parsed);
+          // 兼容后端直接通过 tool_result 返回 desk_action JSON 的写法
+          if (parsed.type === "tool_result") {
+            const deskPayload = tryExtractDeskAction(parsed.content);
+            if (deskPayload) {
+              onEvent({
+                type: "desk_action",
+                tool_call_id: parsed.tool_call_id,
+                tool_name: parsed.tool_name,
+                status: parsed.status,
+                payload: deskPayload,
+              });
+            }
+          }
         } catch {
           onEvent({ type: "error", content: `无法解析事件数据：${raw}` });
         }
       }
     }
   }
+}
+
+export function formatShortTime(iso: string): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso.slice(0, 16);
+  return dt.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export function formatBytes(bytes: number): string {
@@ -245,10 +213,33 @@ export function humanizeToolName(toolName: string): string {
     case "get_student_message":
       return "确认了你的学习偏好";
     case "get_material_info":
-      return "查看了资料元信息";
+      return "查看了资料信息";
     case "read_material":
-      return "翻看了你的笔记正文";
+      return "翻看了参考资料正文";
+    case "open_code_lab":
+      return "摊开了代码练习板";
+    case "open_scratchpad":
+      return "摊开了草稿演算纸";
+    case "open_diagram":
+      return "画了一张图解";
+    case "open_reference":
+      return "翻开了对应原文";
+    case "update_lesson_progress":
+      return "更新了学习进度";
     default:
       return `调用了工具 ${toolName}`;
+  }
+}
+
+export function deskToolLabel(kind: DeskActionPayload["desk_action"]): string {
+  switch (kind) {
+    case "code_lab":
+      return "代码板";
+    case "scratchpad":
+      return "草稿纸";
+    case "diagram":
+      return "图解板";
+    case "reference":
+      return "原文书";
   }
 }

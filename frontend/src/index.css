@@ -3,14 +3,11 @@
 @theme {
   --font-sans: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-ocean: #0b1d2d;
-  --color-ocean-soft: #415161;
-  --color-glacier: #1b6fc2;
-  --color-glacier-soft: #d9ebff;
+  --color-ink: #172330;
+  --color-ink-soft: #516171;
+  --color-accent: #1b6fc2;
   --color-mint: #0c8e67;
-  --color-mint-soft: #d8f7ea;
-  --color-coral: #c45443;
-  --color-coral-soft: #ffe3de;
+  --color-paper: #f7f9fc;
 }
 
 @layer base {
@@ -22,103 +19,31 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    overscroll-behavior: none;
     font-family: var(--font-sans);
-    background: linear-gradient(145deg, #f5f9ff 0%, #ebf2f9 48%, #f1f8f6 100%);
-    color: var(--color-ocean);
+    background: #f5f7fb;
+    color: var(--color-ink);
   }
 }
 
-.canvas-dots {
-  background-image: radial-gradient(rgba(11, 29, 45, 0.1) 1.2px, transparent 1.2px);
+/* 温和的横线草稿纸纹理 */
+.scratch-paper {
+  background-color: #fffdf8;
+  background-image: linear-gradient(rgba(27, 111, 194, 0.08) 1px, transparent 1px);
+  background-size: 100% 28px;
+  line-height: 28px;
 }
 
-@layer components {
-  .glass-card {
-    background: rgba(255, 255, 255, 0.93);
-    backdrop-filter: blur(22px);
-    -webkit-backdrop-filter: blur(22px);
-    border: 1px solid rgba(255, 255, 255, 0.96);
-    box-shadow:
-      0 12px 32px -10px rgba(18, 42, 66, 0.1),
-      0 1px 2px rgba(18, 42, 66, 0.04),
-      inset 0 1px 0 rgba(255, 255, 255, 1);
-  }
-
-  .glass-card-hero {
-    background: rgba(255, 255, 255, 0.97);
-    backdrop-filter: blur(28px);
-    -webkit-backdrop-filter: blur(28px);
-    border: 1px solid rgba(255, 255, 255, 1);
-    box-shadow:
-      0 22px 50px -14px rgba(27, 111, 194, 0.16),
-      0 0 0 1px rgba(41, 118, 199, 0.14),
-      inset 0 1px 0 rgba(255, 255, 255, 1);
-  }
-
-  .glass-pill {
-    background: rgba(255, 255, 255, 0.88);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.96);
-    box-shadow:
-      0 8px 24px -8px rgba(18, 42, 66, 0.09),
-      inset 0 1px 0 rgba(255, 255, 255, 1);
-  }
-
-  .glass-card-magnet {
-    box-shadow:
-      0 16px 40px -10px rgba(27, 111, 194, 0.28),
-      0 0 0 2px rgba(27, 111, 194, 0.45);
-  }
-}
-
-@keyframes floatSlow {
-  0%, 100% {
-    transform: translateY(0px);
-  }
-  50% {
-    transform: translateY(-5px);
-  }
-}
-
-@keyframes pulseSoft {
-  0%, 100% {
-    opacity: 0.78;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.06);
-  }
-}
-
-@keyframes dashFlow {
-  to {
-    stroke-dashoffset: -28;
-  }
-}
-
-.animate-float-slow {
-  animation: floatSlow 5.2s ease-in-out infinite;
-}
-
-.animate-pulse-soft {
-  animation: pulseSoft 3.4s ease-in-out infinite;
-}
-
-.animate-dash-flow {
-  animation: dashFlow 2.2s linear infinite;
-}
-
-/* Custom slim scrollbars inside drawers */
 .thin-scroll::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
 }
 .thin-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
 .thin-scroll::-webkit-scrollbar-thumb {
-  background: rgba(11, 29, 45, 0.14);
+  background: rgba(23, 35, 48, 0.14);
   border-radius: 9999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(23, 35, 48, 0.25);
 }
