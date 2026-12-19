@@ -31,41 +31,43 @@
   background-image: radial-gradient(rgba(11, 29, 45, 0.1) 1.2px, transparent 1.2px);
 }
 
-.glass-card {
-  background: rgba(255, 255, 255, 0.74);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  box-shadow:
-    0 12px 32px -10px rgba(18, 42, 66, 0.09),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
-}
+@layer components {
+  .glass-card {
+    background: rgba(255, 255, 255, 0.74);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow:
+      0 12px 32px -10px rgba(18, 42, 66, 0.09),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
 
-.glass-card-hero {
-  background: rgba(255, 255, 255, 0.86);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
-  border: 1px solid rgba(255, 255, 255, 0.96);
-  box-shadow:
-    0 22px 50px -14px rgba(27, 111, 194, 0.16),
-    0 0 0 1px rgba(41, 118, 199, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 1);
-}
+  .glass-card-hero {
+    background: rgba(255, 255, 255, 0.86);
+    backdrop-filter: blur(28px);
+    -webkit-backdrop-filter: blur(28px);
+    border: 1px solid rgba(255, 255, 255, 0.96);
+    box-shadow:
+      0 22px 50px -14px rgba(27, 111, 194, 0.16),
+      0 0 0 1px rgba(41, 118, 199, 0.14),
+      inset 0 1px 0 rgba(255, 255, 255, 1);
+  }
 
-.glass-pill {
-  background: rgba(255, 255, 255, 0.74);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  box-shadow:
-    0 8px 24px -8px rgba(18, 42, 66, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
-}
+  .glass-pill {
+    background: rgba(255, 255, 255, 0.74);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow:
+      0 8px 24px -8px rgba(18, 42, 66, 0.08),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
 
-.glass-card-magnet {
-  box-shadow:
-    0 16px 40px -10px rgba(27, 111, 194, 0.28),
-    0 0 0 2px rgba(27, 111, 194, 0.45);
+  .glass-card-magnet {
+    box-shadow:
+      0 16px 40px -10px rgba(27, 111, 194, 0.28),
+      0 0 0 2px rgba(27, 111, 194, 0.45);
+  }
 }
 
 @keyframes floatSlow {
