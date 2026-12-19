@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 from src.domain.models import Files
 from src.errors import (
     MaterialEmptyError,
     MaterialNoNameError,
+    MaterialNotFoundError,
     MaterialTooLargeError,
 )
 from src.storage.file_storage import FileStorage
+from src.storage.ingest import _extract_text
 from src.storage.repositories.file import FileRepository
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB
+MAX_CONTENT_PREVIEW_CHARS = 100_000
 
 
 class MaterialService:
@@ -54,3 +58,29 @@ class MaterialService:
         except Exception:
             self.file_storage.delete(saved_path)
             raise
+
+    def list_materials(self) -> list[Files]:
+        """按时间倒序返回已上传资料列表。"""
+        return self.file_repo.list_all()
+
+    def get_material_content(self, material_id: int) -> tuple[Files, str, bool]:
+        """读取指定资料的提取正文，返回 (记录, 文本, 是否截断)。"""
+        record = self.file_repo.get_by_id(material_id)
+        if record is None:
+            raise MaterialNotFoundError(f"未找到资料 {material_id}")
+
+        target_path = Path(record.path)
+        if not target_path.exists() or not target_path.is_file():
+            raise MaterialNotFoundError(f"资料「{record.name}」的底层文件不存在，请重新上传")
+
+        try:
+            text = _extract_text(record.name, target_path.read_bytes())
+        except ValueError as exc:
+            raise MaterialEmptyError(str(exc)) from exc
+        except OSError as exc:
+            raise MaterialNotFoundError(f"读取资料「{record.name}」失败: {exc}") from exc
+
+        truncated = len(text) > MAX_CONTENT_PREVIEW_CHARS
+        if truncated:
+            text = text[:MAX_CONTENT_PREVIEW_CHARS]
+        return record, text, truncated

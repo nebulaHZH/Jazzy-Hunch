@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/canvasedges.tsx","./src/components/carddeckview.tsx","./src/components/drawers.tsx","./src/components/marginbookview.tsx","./src/components/nodecard.tsx","./src/data/initialcanvas.ts","./src/lib/api.ts","./src/types/canvas.ts"],"version":"5.8.3"}

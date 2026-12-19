@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
-from src.storage.db import init_db
 import os
-from src.agent.teacher import create_model, create_teacher_agent
-from dotenv import load_dotenv
 from contextlib import asynccontextmanager
+from pathlib import Path
+
 import uvicorn
+from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
+from src.agent.teacher import create_model, create_teacher_agent
 from src.errors import AppError
-from src.interfaces.web.routers import chat, materials, plans, progress, students
+from src.interfaces.web.routers import chat, materials, plans, students
+from src.storage.db import init_db
+
+FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 
 
 async def _handle_app_error(_: Request, exc: AppError) -> JSONResponse:
@@ -21,14 +26,13 @@ async def _handle_app_error(_: Request, exc: AppError) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
 
-# 注入agent
 @asynccontextmanager
-async def lifespan(app:FastAPI):
+async def lifespan(app: FastAPI):
     load_dotenv()
 
     # 初始化数据库
     init_db()
-    # 初始化模型
+    # 初始化模型与私教 Agent 单例
     model = create_model(
         api_key=os.getenv("LLM_API_KEY", "").strip(),
         base_url=os.getenv("LLM_BASE_URL", "https://api.deepseek.com").strip(),
@@ -37,23 +41,40 @@ async def lifespan(app:FastAPI):
     app.state.teacher_agent = create_teacher_agent(model)
     yield
 
-def main() -> None:
-    app = FastAPI(title="Super Teacher Agent API",lifespan=lifespan)
-    app.add_exception_handler(AppError, _handle_app_error)
 
-    app.include_router(chat.router)
-    app.include_router(plans.router)
-    # app.include_router(progress.router)
-    app.include_router(students.router)
-    app.include_router(materials.router)
+def create_app() -> FastAPI:
+    """创建并装配 FastAPI 应用（API 路由 + 可选前端静态资源）。"""
+    application = FastAPI(title="Super Teacher Agent API", lifespan=lifespan)
+    application.add_exception_handler(AppError, _handle_app_error)
 
-    app.add_middleware(
+    application.include_router(chat.router)
+    application.include_router(plans.router)
+    application.include_router(students.router)
+    application.include_router(materials.router)
+
+    application.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+
+    if FRONTEND_DIST.is_dir():
+        application.mount(
+            "/",
+            StaticFiles(directory=FRONTEND_DIST, html=True),
+            name="frontend",
+        )
+
+    return application
+
+
+app = create_app()
+
+
+def main() -> None:
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run(app, host="0.0.0.0", port=port)
 
 
 if __name__ == "__main__":
