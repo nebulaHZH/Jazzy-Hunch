@@ -69,3 +69,17 @@ class OutlineGenerationError(AppError):
     default_message = "生成知识骨架失败，请稍后重试"
     status_code = 502
 
+
+class TTSEmptyTextError(AppError):
+    """语音合成文本为空。"""
+
+    default_message = "要朗读的文本不能为空"
+    status_code = 400
+
+
+class TTSSynthesisError(AppError):
+    """语音合成服务失败。"""
+
+    default_message = "语音合成失败，请稍后重试"
+    status_code = 502
+

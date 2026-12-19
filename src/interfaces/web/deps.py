@@ -8,6 +8,7 @@ from sqlmodel import Session
 from src.services.chat import ChatService
 from src.services.material import MaterialService
 from src.services.student import StudentService
+from src.services.tts import TTSService
 from src.storage.db import get_session
 from src.storage.file_storage import FileStorage
 from src.storage.repositories.file import FileRepository
@@ -65,6 +66,11 @@ def get_material_service(
     )
 
 
+def get_tts_service() -> TTSService:
+    """获取 TTSService 实例。"""
+    return TTSService()
+
+
 __all__ = [
     "get_session",
     "get_db",
@@ -74,4 +80,5 @@ __all__ = [
     "get_student_service",
     "get_teacher_agent",
     "get_material_service",
+    "get_tts_service",
 ]

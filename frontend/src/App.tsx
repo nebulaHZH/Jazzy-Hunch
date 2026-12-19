@@ -34,11 +34,12 @@ import {
   uploadMaterial,
 } from "./lib/api";
 import {
+  DEFAULT_SERVER_VOICE_URI,
   SentenceSpeaker,
   createSpeechRecognizer,
+  fetchServerVoices,
   getSpeechRecognitionStatus,
-  listChineseVoices,
-  pickBestDefaultVoiceURI,
+  listBrowserVoices,
   stripPropBlocks,
   type VoiceOption,
   type VoiceSettings,
@@ -110,7 +111,7 @@ function loadVoiceSettings(): VoiceSettings {
   } catch {
     // 忽略异常
   }
-  return { enabled: true, voiceURI: "", rate: 1.0, pitch: 1.0 };
+  return { enabled: true, voiceURI: DEFAULT_SERVER_VOICE_URI, rate: 1.0, pitch: 1.0 };
 }
 
 function nowTime(): string {
@@ -239,21 +240,60 @@ export default function App() {
     noticeTimer.current = window.setTimeout(() => setNotice(null), 4600);
   }, []);
 
-  // 枚举并优选自然中文音色
+  // 优先加载后端 edge-tts 神经网络音色，同时保留浏览器本地语音作为备选
   useEffect(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    const refresh = () => {
-      const list = listChineseVoices();
-      setVoices(list);
+    let cancelled = false;
+    let serverOpts: VoiceOption[] = [];
+
+    const syncList = () => {
+      if (cancelled) return;
+      const browserOpts = listBrowserVoices();
+      const merged = [...serverOpts, ...browserOpts];
+      setVoices(merged);
       setVoiceSettings((prev) => {
-        if (prev.voiceURI && list.some((v) => v.voiceURI === prev.voiceURI)) return prev;
-        const best = pickBestDefaultVoiceURI(list);
-        return best ? { ...prev, voiceURI: best } : prev;
+        if (prev.voiceURI && merged.some((v) => v.voiceURI === prev.voiceURI)) {
+          return prev;
+        }
+        if (serverOpts.length > 0) {
+          return { ...prev, voiceURI: serverOpts[0].voiceURI };
+        }
+        return prev.voiceURI ? prev : { ...prev, voiceURI: browserOpts[0]?.voiceURI ?? "" };
       });
     };
-    refresh();
-    window.speechSynthesis.addEventListener("voiceschanged", refresh);
-    return () => window.speechSynthesis.removeEventListener("voiceschanged", refresh);
+
+    syncList();
+    fetchServerVoices()
+      .then((list) => {
+        serverOpts = list;
+        if (cancelled) return;
+        syncList();
+        // 旧版存档里如果存的是机械离线音色，首次升级自动切到晓晓神经网络音色
+        setVoiceSettings((prev) => {
+          if (
+            list.length > 0 &&
+            prev.voiceURI &&
+            !prev.voiceURI.startsWith("edge:") &&
+            /huihui|kangkang|yaoyao/i.test(prev.voiceURI)
+          ) {
+            return { ...prev, voiceURI: list[0].voiceURI };
+          }
+          return prev;
+        });
+      })
+      .catch(() => {
+        // 离线或旧后端未上线 /api/tts 时安静回落到浏览器语音
+      });
+
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.addEventListener("voiceschanged", syncList);
+      return () => {
+        cancelled = true;
+        window.speechSynthesis.removeEventListener("voiceschanged", syncList);
+      };
+    }
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {

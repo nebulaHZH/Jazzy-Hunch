@@ -18,8 +18,11 @@ export function VoiceSettingsPopover({
 }: VoiceSettingsPopoverProps) {
   if (!open) return null;
 
+  const serverVoices = voices.filter((v) => v.source === "server");
+  const browserVoices = voices.filter((v) => v.source === "browser");
+
   return (
-    <div className="fixed top-[60px] right-5 md:right-7 z-40 w-[min(320px,calc(100vw-32px))] rounded-2xl bg-white border border-[#e7e2d7] shadow-[0_18px_40px_-14px_rgba(20,30,40,0.22)] p-4 space-y-3.5">
+    <div className="fixed top-[60px] right-5 md:right-7 z-40 w-[min(330px,calc(100vw-32px))] rounded-2xl bg-white border border-[#e7e2d7] shadow-[0_18px_40px_-14px_rgba(20,30,40,0.22)] p-4 space-y-3.5">
       <div className="flex items-center justify-between">
         <span className="text-[13.5px] font-semibold text-[#1f2d3d]">说话声音设置</span>
         <button
@@ -46,10 +49,10 @@ export function VoiceSettingsPopover({
 
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11.5px] text-[#6b6254]">
-          <span>选择音色（{voices.length} 个可用）</span>
+          <span>选择音色</span>
           <button
             type="button"
-            onClick={() => previewVoice(settings)}
+            onClick={() => void previewVoice(settings)}
             className="inline-flex items-center gap-1 text-[#1b6fc2] font-medium hover:underline"
           >
             <Play className="w-3 h-3" />
@@ -57,28 +60,36 @@ export function VoiceSettingsPopover({
           </button>
         </div>
 
-        {voices.length === 0 ? (
-          <p className="text-[12px] text-[#8b8273] bg-[#faf8f4] rounded-xl px-3 py-2">
-            未检测到浏览器中文语音包，将使用系统默认朗读。
-          </p>
-        ) : (
-          <select
-            value={settings.voiceURI}
-            onChange={(e) => {
-              const nextURI = e.target.value;
-              onChange({ voiceURI: nextURI });
-              previewVoice({ ...settings, voiceURI: nextURI });
-            }}
-            className="w-full rounded-xl bg-[#faf8f4] border border-[#e3ddd0] px-2.5 py-2 text-[12.5px] text-[#1f2d3d] focus:outline-none focus:ring-2 focus:ring-[#1b6fc2]/25"
-          >
-            {voices.map((v) => (
-              <option key={v.voiceURI} value={v.voiceURI}>
-                {v.isNatural ? "★ " : ""}
-                {v.name} ({v.lang})
-              </option>
-            ))}
-          </select>
-        )}
+        <select
+          value={settings.voiceURI}
+          onChange={(e) => {
+            const nextURI = e.target.value;
+            const next = { ...settings, voiceURI: nextURI };
+            onChange({ voiceURI: nextURI });
+            void previewVoice(next);
+          }}
+          className="w-full rounded-xl bg-[#faf8f4] border border-[#e3ddd0] px-2.5 py-2 text-[12.5px] text-[#1f2d3d] focus:outline-none focus:ring-2 focus:ring-[#1b6fc2]/25"
+        >
+          {serverVoices.length > 0 && (
+            <optgroup label="神经网络人声（推荐 · 自然断句）">
+              {serverVoices.map((v) => (
+                <option key={v.voiceURI} value={v.voiceURI}>
+                  {v.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {browserVoices.length > 0 && (
+            <optgroup label="本地浏览器语音（备选）">
+              {browserVoices.map((v) => (
+                <option key={v.voiceURI} value={v.voiceURI}>
+                  {v.isNatural ? "★ " : ""}
+                  {v.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
       </div>
 
       <div className="space-y-2.5 pt-1">
@@ -116,8 +127,9 @@ export function VoiceSettingsPopover({
       </div>
 
       <p className="text-[11px] leading-relaxed text-[#877d6f] bg-[#faf8f4] rounded-xl px-3 py-2">
-        想听最自然、少机械感的免费声音，推荐在 <strong>Edge</strong> 里选带 ★ 的{" "}
-        <code>Natural / Online</code> 音色；以后也可以在你后端接 Edge-TTS / CosyVoice。
+        {serverVoices.length > 0
+          ? "已接入后端 edge-tts 神经网络音色（含东北话/陕西话），免费且断句自然；网络波动时自动回落浏览器语音。"
+          : "暂未拉取到后端神经网络音色，当前使用浏览器本地语音。"}
       </p>
     </div>
   );

@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from src.agent.outline import create_card_coach_agent, create_outline_agent
 from src.agent.teacher import create_model, create_teacher_agent
 from src.errors import AppError
-from src.interfaces.web.routers import chat, materials, plans, students
+from src.interfaces.web.routers import chat, materials, plans, students, tts
 from src.storage.db import init_db
 
 FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
@@ -54,6 +54,7 @@ def create_app() -> FastAPI:
     application.include_router(plans.router)
     application.include_router(students.router)
     application.include_router(materials.router)
+    application.include_router(tts.router)
 
     application.add_middleware(
         CORSMiddleware,
