@@ -13,6 +13,32 @@ const MOOD_LABEL: Record<OrbMood, string> = {
   speaking: "小灵正在讲",
 };
 
+function renderInlineCaption(text: string): React.ReactNode[] {
+  const parts = text.split(/(`[^`]+`|`[^`\n]+$|\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("`") && part.length > 1) {
+      const inner = part.endsWith("`") ? part.slice(1, -1) : part.slice(1);
+      if (!inner) return null;
+      return (
+        <code
+          key={`c-${idx}`}
+          className="mx-0.5 px-1.5 py-0.5 rounded-md bg-[#eaf2fa] text-[#145388] font-mono text-[0.86em] font-normal break-all"
+        >
+          {inner}
+        </code>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={`b-${idx}`} className="font-semibold text-[#0f1d2b]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <span key={`t-${idx}`}>{part.replace(/`/g, "")}</span>;
+  });
+}
+
 export function CompanionOrb({ mood, caption, onClick }: CompanionOrbProps) {
   return (
     <div className="flex flex-col items-center text-center gap-4">
@@ -25,7 +51,7 @@ export function CompanionOrb({ mood, caption, onClick }: CompanionOrbProps) {
         {/* 声波光晕环 */}
         <span
           className={[
-            "absolute inset-0 rounded-full transition-all duration-500",
+            "pointer-events-none absolute inset-0 rounded-full transition-all duration-500",
             mood === "listening"
               ? "bg-[#22b8cf]/25 scale-125 animate-orb-ripple"
               : mood === "speaking"
@@ -37,7 +63,7 @@ export function CompanionOrb({ mood, caption, onClick }: CompanionOrbProps) {
         />
         <span
           className={[
-            "absolute inset-2 rounded-full blur-md opacity-70 transition-colors duration-500",
+            "pointer-events-none absolute inset-2 rounded-full blur-md opacity-70 transition-colors duration-500",
             mood === "listening"
               ? "bg-gradient-to-tr from-[#1b9aaa] to-[#6be0cf]"
               : mood === "speaking"
@@ -90,11 +116,13 @@ export function CompanionOrb({ mood, caption, onClick }: CompanionOrbProps) {
         </span>
       </button>
 
-      <div className="max-w-[600px] min-h-[52px] px-4 flex flex-col items-center justify-center gap-1">
-        <p className="text-[11.5px] tracking-wide text-[#758697]">{MOOD_LABEL[mood]}</p>
+      <div className="max-w-[620px] min-h-[58px] px-4 pt-1 flex flex-col items-center justify-center gap-2">
+        <p className="text-[11.5px] leading-normal tracking-wide text-[#758697]">
+          {MOOD_LABEL[mood]}
+        </p>
         {caption && (
-          <p className="text-[17px] md:text-[18.5px] leading-[1.6] font-medium text-[#1b2938] tracking-tight">
-            {caption}
+          <p className="text-[16.5px] md:text-[18px] leading-[1.75] font-medium text-[#1b2938] tracking-tight whitespace-pre-line break-words">
+            {renderInlineCaption(caption)}
           </p>
         )}
       </div>

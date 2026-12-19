@@ -24,17 +24,44 @@ const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(
 const NATURAL_PATTERN = /natural|neural|online|xiaoxiao|xiaoyi|yunxi|yunjian|yunxia|yunyang|google/i;
 export const DEFAULT_SERVER_VOICE_URI = "edge:zh-CN-XiaoxiaoNeural";
 
+const EMOJI_RE =
+  /\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\uFE0E\uFE0F\u200D\u20E3]/gu;
+const SPEAKABLE_RE = /[\p{L}\p{N}]/u;
+
 export function cleanForSpeech(raw: string): string {
   return raw
-    .replace(/```scratchpad[\s\S]*?```/gi, "，我给你摊了张草稿纸。")
-    .replace(/```mermaid[\s\S]*?```/gi, "，图我画在眼前了。")
-    .replace(/```[\s\S]*?```/gi, "，代码我放你面前了。")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
-    .replace(/^#+\s*/gm, "")
-    .replace(/[-*•]\s+/g, "")
+    .replace(/```scratchpad[\s\S]*?(?:```|$)/gi, "，我给你摊了张草稿纸。")
+    .replace(/```mermaid[\s\S]*?(?:```|$)/gi, "，图我画在眼前了。")
+    .replace(/```[\s\S]*?(?:```|$)/g, "，代码我放你面前了。")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(EMOJI_RE, "")
+    .replace(/^\s*#+\s*/gm, "")
+    .replace(/^\s*>\s*/gm, "")
+    .replace(/^\s*[-*•+]\s+/gm, "")
+    .replace(/(?:→|=>|->|➔|➜)/g, "，")
+    .replace(/(\d)\s*[~～]\s*(\d)/g, "$1到$2")
+    .replace(/[~～]+/g, "")
+    .replace(/`+/g, "")
+    .replace(/\*\*/g, "")
+    .replace(/~~/g, "")
+    .replace(/\*/g, "")
+    .replace(/_+/g, " ")
+    .replace(/[—–]{2,}|-{2,}/g, "，")
+    .replace(/…+|\.{3,}/g, "……")
+    .replace(/(\d)[:：](\d)/g, "$1\u0000$2")
+    .replace(/[:：]/g, "，")
+    .replace(/\u0000/g, ":")
+    .replace(/[<>{}[\]|\\^]/g, "")
+    .replace(/(\D)\/(\D)/g, "$1、$2")
+    .replace(/[\r\n]+/g, " ")
     .replace(/\s+/g, " ")
+    .replace(/\s*([，。！？；、])\s*/g, "$1")
+    .replace(/[，、]{2,}/g, "，")
+    .replace(/，+([。！？；])/g, "$1")
+    .replace(/([。！？；])，+/g, "$1")
+    .replace(/^[，。、；\s]+/, "")
+    .replace(/[，、]+$/, "")
     .trim();
 }
 
@@ -48,13 +75,60 @@ export function stripPropBlocks(raw: string): string {
 function toEdgeRate(rate: number): string {
   const pct = Math.round((rate - 1) * 100);
   const clamped = Math.max(-30, Math.min(40, pct));
-  return `${clamped >= 0 ? "+" : ""}${clamped}%`;
+  if (clamped === 0) return "+0%";
+  return `${clamped > 0 ? "+" : ""}${clamped}%`;
 }
 
 function toEdgePitch(pitch: number): string {
   const hz = Math.round((pitch - 1) * 100);
   const clamped = Math.max(-25, Math.min(25, hz));
-  return `${clamped >= 0 ? "+" : ""}${clamped}Hz`;
+  if (clamped === 0) return "+0Hz";
+  return `${clamped > 0 ? "+" : ""}${clamped}Hz`;
+}
+
+function computeProsodyForSegment(
+  rawSegment: string,
+  cleanedText: string,
+  base: VoiceSettings,
+): { rate: number; pitch: number; pauseAfterMs: number } {
+  const trimmed = rawSegment.trimEnd();
+  const isParagraphBreak = rawSegment.endsWith("\n");
+  const tail = trimmed.replace(/[”’」』）)"'\s]+$/, "");
+
+  let rateDelta = 0;
+  let pitchDelta = 0;
+  let pauseAfterMs = 240;
+
+  if (tail.endsWith("？") || tail.endsWith("?")) {
+    rateDelta = -0.02;
+    pitchDelta = 0.02;
+    pauseAfterMs = 320;
+  } else if (tail.endsWith("！") || tail.endsWith("!")) {
+    rateDelta = 0.03;
+    pitchDelta = 0.02;
+    pauseAfterMs = 300;
+  } else if (tail.endsWith("……") || tail.endsWith("…")) {
+    rateDelta = -0.04;
+    pitchDelta = -0.01;
+    pauseAfterMs = 340;
+  } else if (tail.endsWith("，") || tail.endsWith("——") || tail.endsWith("：")) {
+    pauseAfterMs = 150;
+  } else if (cleanedText.length <= 14) {
+    rateDelta = -0.02;
+    pauseAfterMs = 260;
+  } else {
+    pauseAfterMs = 260;
+  }
+
+  if (isParagraphBreak) {
+    pauseAfterMs = Math.max(pauseAfterMs, 380);
+  }
+
+  return {
+    rate: Math.max(0.8, Math.min(1.35, base.rate + rateDelta)),
+    pitch: Math.max(0.8, Math.min(1.2, base.pitch + pitchDelta)),
+    pauseAfterMs,
+  };
 }
 
 export async function fetchServerVoices(): Promise<VoiceOption[]> {
@@ -171,6 +245,9 @@ export async function previewVoice(settings: VoiceSettings): Promise<void> {
 
 interface QueuedClip {
   text: string;
+  rate: number;
+  pitch: number;
+  pauseAfterMs: number;
   objectUrlPromise: Promise<string | null> | null;
 }
 
@@ -187,6 +264,7 @@ export class SentenceSpeaker {
   private playing = false;
   private currentAudio: HTMLAudioElement | null = null;
   private currentUrl: string | null = null;
+  private pauseCancel: (() => void) | null = null;
   private sessionAbort = new AbortController();
   private generation = 0;
 
@@ -200,7 +278,26 @@ export class SentenceSpeaker {
     if (wasEnabled && !next.enabled) this.stop();
   }
 
-  private speakBrowserFallback(text: string, gen: number): Promise<void> {
+  private sleepMs(ms: number, gen: number): Promise<void> {
+    if (ms <= 0 || gen !== this.generation || !this.settings.enabled) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let cancel: () => void = () => {};
+      const finish = () => {
+        if (this.pauseCancel === cancel) this.pauseCancel = null;
+        resolve();
+      };
+      const timer = window.setTimeout(finish, ms);
+      cancel = () => {
+        window.clearTimeout(timer);
+        finish();
+      };
+      this.pauseCancel = cancel;
+    });
+  }
+
+  private speakBrowserFallback(clip: QueuedClip, gen: number): Promise<void> {
     return new Promise((resolve) => {
       if (
         gen !== this.generation ||
@@ -211,10 +308,10 @@ export class SentenceSpeaker {
         resolve();
         return;
       }
-      const utter = new SpeechSynthesisUtterance(text);
+      const utter = new SpeechSynthesisUtterance(clip.text);
       utter.lang = "zh-CN";
-      utter.rate = this.settings.rate;
-      utter.pitch = this.settings.pitch;
+      utter.rate = clip.rate;
+      utter.pitch = clip.pitch;
       const zh = window.speechSynthesis
         .getVoices()
         .find((v) => v.lang.toLowerCase().startsWith("zh"));
@@ -271,10 +368,15 @@ export class SentenceSpeaker {
           if (url) {
             await this.playUrl(url, gen);
           } else {
-            await this.speakBrowserFallback(clip.text, gen);
+            await this.speakBrowserFallback(clip, gen);
           }
         } else {
-          await this.speakBrowserFallback(clip.text, gen);
+          await this.speakBrowserFallback(clip, gen);
+        }
+
+        // 句间留真实气口停顿，避免两段音频无缝贴着冲过去
+        if (gen === this.generation && this.settings.enabled && this.queue.length > 0) {
+          await this.sleepMs(clip.pauseAfterMs, gen);
         }
       }
     } finally {
@@ -288,16 +390,27 @@ export class SentenceSpeaker {
   private enqueue(rawSentence: string): void {
     if (!this.settings.enabled) return;
     const text = cleanForSpeech(rawSentence);
-    if (!text || text.length < 2) return;
+    if (!text || text.length < 2 || !SPEAKABLE_RE.test(text)) return;
 
+    const prosody = computeProsodyForSegment(rawSentence, text, this.settings);
     const useServer = this.settings.voiceURI.startsWith("edge:");
     const signal = this.sessionAbort.signal;
-    const settingsSnapshot = { ...this.settings };
+    const settingsSnapshot: VoiceSettings = {
+      ...this.settings,
+      rate: prosody.rate,
+      pitch: prosody.pitch,
+    };
     const objectUrlPromise = useServer
       ? synthesizeServerAudio(text, settingsSnapshot, signal).catch(() => null)
       : null;
 
-    this.queue.push({ text, objectUrlPromise });
+    this.queue.push({
+      text,
+      rate: prosody.rate,
+      pitch: prosody.pitch,
+      pauseAfterMs: prosody.pauseAfterMs,
+      objectUrlPromise,
+    });
     void this.pump(this.generation);
   }
 
@@ -309,13 +422,29 @@ export class SentenceSpeaker {
     const fenceCount = (this.buffer.match(/```/g) ?? []).length;
     if (fenceCount % 2 === 1) return;
 
-    // 按句号/问号/叹号/换行切分，避免一句过长让首包等太久
-    let match = this.buffer.match(/^([\s\S]*?[。！？；\n])/);
+    // 按句号/问号/叹号/分号/换行切分（连同紧跟的右引号/右括号一起收走）
+    const sentenceRe = /^([\s\S]*?(?:[。！？；][”’」』）)"']*|\n))/;
+    let match = this.buffer.match(sentenceRe);
     while (match) {
       const sentence = match[1];
       this.buffer = this.buffer.slice(sentence.length);
       this.enqueue(sentence);
-      match = this.buffer.match(/^([\s\S]*?[。！？；\n])/);
+      match = this.buffer.match(sentenceRe);
+    }
+
+    // 超长无句号片段（>= 90 字）才在逗号/破折号处轻切，兼顾语调完整与首包速度
+    if (this.buffer.length >= 90) {
+      const softIdx = Math.max(
+        this.buffer.lastIndexOf("，", 75),
+        this.buffer.lastIndexOf("——", 75),
+        this.buffer.lastIndexOf("：", 75),
+      );
+      if (softIdx >= 20) {
+        const cutEnd = this.buffer.startsWith("——", softIdx) ? softIdx + 2 : softIdx + 1;
+        const chunk = this.buffer.slice(0, cutEnd);
+        this.buffer = this.buffer.slice(cutEnd);
+        this.enqueue(chunk);
+      }
     }
   }
 
@@ -330,6 +459,8 @@ export class SentenceSpeaker {
     this.generation += 1;
     this.buffer = "";
     this.queue = [];
+    this.pauseCancel?.();
+    this.pauseCancel = null;
     this.sessionAbort.abort();
     this.sessionAbort = new AbortController();
     stopPreview();
