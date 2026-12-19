@@ -86,12 +86,12 @@ export function stripPropBlocks(raw: string): string {
 function computePauseAfterMs(rawSegment: string): number {
   const isParagraphBreak = rawSegment.endsWith("\n");
   const tail = rawSegment.trimEnd().replace(/[”’」』）)"'\s]+$/, "");
-  let ms = 190;
-  if (tail.endsWith("？") || tail.endsWith("?")) ms = 240;
-  else if (tail.endsWith("！") || tail.endsWith("!")) ms = 230;
-  else if (tail.endsWith("……") || tail.endsWith("…")) ms = 280;
-  else if (tail.endsWith("，") || tail.endsWith("——") || tail.endsWith("：")) ms = 120;
-  if (isParagraphBreak) ms = Math.max(ms, 300);
+  let ms = 420;
+  if (tail.endsWith("？") || tail.endsWith("?")) ms = 520;
+  else if (tail.endsWith("！") || tail.endsWith("!")) ms = 460;
+  else if (tail.endsWith("……") || tail.endsWith("…")) ms = 560;
+  else if (tail.endsWith("，") || tail.endsWith("——") || tail.endsWith("：")) ms = 220;
+  if (isParagraphBreak) ms = Math.max(ms, 620);
   return ms;
 }
 

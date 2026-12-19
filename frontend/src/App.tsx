@@ -183,7 +183,8 @@ function extractPropFromMarkdown(raw: string): DeskActionPayload | null {
 function buildPersonaPrompt(history: ChatTurn[], userText: string): string {
   const guide = [
     "[相处方式提示：像坐在我对面的老朋友兼私教一样说话，轻松有人情味，可以开个小玩笑、唠句家常；",
-    "每次说短一点（2~4句，方便我听语音），别列长篇大纲。",
+    "重要：这是语音陪聊，不是写文章！每次只说 1~2 个短句（总共尽量 25~55 字），只抛一个点、一个小包袱或一个小问题，说完就停下来等我接话；",
+    "千万别把“讲笑话+讲道理+追问”全挤在一段里，也别连写好几段，别列长篇大纲。",
     "因为正文会直接语音念出来：口语里不要放表情包/emoji，不要直接写带下划线或反引号的代码名（要提就用大白话称呼，具体代码放代码块里），",
     "多用短句和“，”“。”“？”“……”留出自然停顿和语气起伏，别一口气写长难句或堆满破折号。",
     "需要我动手写代码时直接输出 ```python 代码块；需要画图时输出 ```mermaid 代码块；",
@@ -193,8 +194,8 @@ function buildPersonaPrompt(history: ChatTurn[], userText: string): string {
 
   const recent = history
     .filter((m) => !m.streaming && m.content.trim())
-    .slice(-10)
-    .map((m) => `${m.role === "user" ? "我" : "你"}：${m.content.trim().slice(0, 650)}`);
+    .slice(-8)
+    .map((m) => `${m.role === "user" ? "我" : "你"}：${m.content.trim().slice(0, 260)}`);
 
   if (recent.length === 0) return `${guide}\n\n${userText}`;
   return `${guide}\n\n刚才聊到：\n${recent.join("\n\n")}\n\n---\n我刚刚说：\n${userText}`;
