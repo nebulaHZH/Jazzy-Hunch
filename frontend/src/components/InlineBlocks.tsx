@@ -2,16 +2,16 @@ import { useEffect, useId, useRef, useState } from "react";
 import mermaid from "mermaid";
 import {
   BookOpen,
-  Check,
-  Copy,
   Eraser,
-  RotateCcw,
   Send,
   Trash2,
   Undo2,
   X,
 } from "lucide-react";
 import { getMaterialContent } from "../lib/api";
+import { CodeEditorBlock as InlineCodeBlock } from "./CodeEditorBlock";
+
+export { InlineCodeBlock };
 
 mermaid.initialize({
   startOnLoad: false,
@@ -126,135 +126,6 @@ function renderInline(text: string, prefix: string): React.ReactNode[] {
     }
     return <span key={`${prefix}-t-${idx}`}>{part}</span>;
   });
-}
-
-/** 嵌在活手账正文里的可编辑代码块（无需切到侧边栏） */
-export function InlineCodeBlock({
-  initialCode,
-  language,
-  title,
-  task,
-  streaming,
-  onSubmitCode,
-  onDismiss,
-}: {
-  initialCode: string;
-  language: string;
-  title?: string;
-  task?: string;
-  streaming: boolean;
-  onSubmitCode: (code: string, language: string, title?: string) => void;
-  onDismiss?: () => void;
-}) {
-  const [code, setCode] = useState(initialCode);
-  const [copied, setCopied] = useState(false);
-  const lineCount = Math.max(3, code.split("\n").length);
-
-  useEffect(() => {
-    setCode(initialCode);
-  }, [initialCode]);
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Tab") {
-      e.preventDefault();
-      const el = e.currentTarget;
-      const start = el.selectionStart;
-      const end = el.selectionEnd;
-      const next = `${code.slice(0, start)}  ${code.slice(end)}`;
-      setCode(next);
-      requestAnimationFrame(() => {
-        el.selectionStart = el.selectionEnd = start + 2;
-      });
-    }
-  };
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // 忽略剪贴板权限错误
-    }
-  };
-
-  return (
-    <div className="my-4 rounded-2xl overflow-hidden border border-[#2a3b4f] bg-[#162230] shadow-[0_10px_28px_-14px_rgba(22,34,48,0.45)]">
-      <div className="px-4 py-2 bg-[#1d2d40] flex items-center justify-between gap-2 text-[11.5px] text-[#abc2d9]">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono uppercase text-[#6cb6ff]">{language || "code"}</span>
-          {title && <span className="text-[#dce9f5] font-medium truncate">{title}</span>}
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => void handleCopy()}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md hover:bg-white/10"
-          >
-            {copied ? <Check className="w-3 h-3 text-[#45dfa4]" /> : <Copy className="w-3 h-3" />}
-            {copied ? "已复制" : "复制"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setCode(initialCode)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md hover:bg-white/10"
-            title="恢复原代码"
-          >
-            <RotateCcw className="w-3 h-3" />
-          </button>
-          {onDismiss && (
-            <button
-              type="button"
-              onClick={onDismiss}
-              className="p-0.5 rounded hover:bg-white/10"
-              title="收起"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {task && (
-        <div className="px-4 py-2 bg-[#1a2838] border-b border-[#25374b] text-[12.5px] text-[#cfe0f2]">
-          {task}
-        </div>
-      )}
-
-      <div className="flex max-h-[320px] overflow-auto thin-scroll">
-        <div
-          aria-hidden
-          className="select-none py-3 pl-3 pr-2.5 text-right font-mono text-[12px] leading-[1.68] text-[#5e7894] bg-[#121c28] border-r border-[#24364a]"
-        >
-          {Array.from({ length: lineCount }).map((_, idx) => (
-            <div key={idx}>{idx + 1}</div>
-          ))}
-        </div>
-        <textarea
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          onKeyDown={handleKeyDown}
-          rows={Math.min(12, Math.max(4, lineCount))}
-          spellCheck={false}
-          placeholder="# 直接在这里写或改代码…"
-          className="flex-1 min-w-0 bg-transparent text-[#eaf2fb] font-mono text-[13px] leading-[1.68] p-3 resize-y focus:outline-none placeholder:text-[#5e7894]"
-        />
-      </div>
-
-      <div className="px-4 py-2 bg-[#1a2736] border-t border-[#25374b] flex items-center justify-between gap-2">
-        <span className="text-[11px] text-[#839db7]">可以直接在上面改代码，再递给老师看</span>
-        <button
-          type="button"
-          disabled={!code.trim() || streaming}
-          onClick={() => onSubmitCode(code, language, title)}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[#2482de] hover:bg-[#1b6fc2] disabled:bg-[#3f5d7a] text-white px-3.5 py-1 text-[12px] font-medium transition-colors"
-        >
-          <Send className="w-3 h-3" />
-          写好了，你看看
-        </button>
-      </div>
-    </div>
-  );
 }
 
 /** 嵌在活手账正文里现场渲染的 Mermaid 图解 */

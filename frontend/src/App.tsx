@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
+  Code2,
   FileText,
   History,
   Library,
@@ -877,9 +878,42 @@ export default function App() {
                 陪我聊《{m.filename}》
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() =>
+                setActiveProp({
+                  desk_action: "code_lab",
+                  title: "练习写代码",
+                  language: "python",
+                  task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
+                  starter_code: "",
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
+            >
+              <Code2 className="w-3.5 h-3.5 text-[#1b6fc2]" />
+              打开代码编辑器
+            </button>
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-center gap-3 text-[12px] text-[#83796a]">
+            <button
+              type="button"
+              onClick={() =>
+                setActiveProp({
+                  desk_action: "code_lab",
+                  title: "练习写代码",
+                  language: "python",
+                  task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
+                  starter_code: "",
+                })
+              }
+              className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              写代码
+            </button>
+            <span>·</span>
             <button
               type="button"
               onClick={() =>
