@@ -1,4 +1,4 @@
-"""语音合成 HTTP 路由。"""
+"""语音合成 HTTP 路由（火山引擎豆包 Seed-TTS 2.0）。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/tts", tags=["TTS"])
 async def list_voices(
     service: TTSService = Depends(get_tts_service),
 ) -> list[TTSVoiceItem]:
-    """返回可选的中文神经网络音色列表。"""
+    """返回可选的豆包 Seed-TTS 2.0 音色列表。"""
     return [TTSVoiceItem(**item) for item in service.list_voices()]
 
 
@@ -28,20 +28,20 @@ async def synthesize_speech(
     payload: TTSRequest,
     service: TTSService = Depends(get_tts_service),
 ) -> StreamingResponse:
-    """将文本流式合成为自然断句的 MP3 音频。"""
+    """将文本通过豆包 Seed-TTS 2.0 流式合成为 MP3 音频。"""
     # 先校验参数，确保无效请求直接返回 400 JSON
     service.prepare_params(
         text=payload.text,
         voice=payload.voice,
         rate=payload.rate,
-        pitch=payload.pitch,
+        tone=payload.tone,
     )
 
     stream = service.stream_audio(
         text=payload.text,
         voice=payload.voice,
         rate=payload.rate,
-        pitch=payload.pitch,
+        tone=payload.tone,
     )
     # 预拉取首包：若上游异常直接转 502 JSON，避免返回空 MP3 流
     try:

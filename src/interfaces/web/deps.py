@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from fastapi import Depends, Request
 from sqlmodel import Session
 
@@ -67,8 +69,11 @@ def get_material_service(
 
 
 def get_tts_service() -> TTSService:
-    """获取 TTSService 实例。"""
-    return TTSService()
+    """获取绑定豆包 TTS 配置的 TTSService 实例。"""
+    return TTSService(
+        api_key=os.getenv("DOUBAO_TTS_API_KEY", ""),
+        resource_id=os.getenv("DOUBAO_TTS_RESOURCE_ID", "seed-tts-2.0"),
+    )
 
 
 __all__ = [

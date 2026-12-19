@@ -34,15 +34,16 @@ import {
   uploadMaterial,
 } from "./lib/api";
 import {
-  DEFAULT_SERVER_VOICE_URI,
+  DEFAULT_VOICE_ID,
   SentenceSpeaker,
+  TONE_OPTIONS,
   createSpeechRecognizer,
   fetchServerVoices,
   getSpeechRecognitionStatus,
-  listBrowserVoices,
   stripPropBlocks,
   type VoiceOption,
   type VoiceSettings,
+  type VoiceTone,
 } from "./lib/voice";
 import type {
   ChatTurn,
@@ -54,7 +55,8 @@ import type {
 } from "./types/desk";
 
 const SESSION_STORAGE_KEY = "jazzy_hunch_voice_stage_v2";
-const VOICE_STORAGE_KEY = "jazzy_hunch_voice_settings_v1";
+const VOICE_STORAGE_KEY = "jazzy_hunch_doubao_voice_v1";
+const VALID_TONES = new Set<string>(TONE_OPTIONS.map((t) => t.value));
 
 function createEmptySession(title = "今天的学习", materialIds: number[] = []): DeskSession {
   return {
@@ -103,15 +105,15 @@ function loadVoiceSettings(): VoiceSettings {
       const p = JSON.parse(raw) as Partial<VoiceSettings>;
       return {
         enabled: typeof p.enabled === "boolean" ? p.enabled : true,
-        voiceURI: typeof p.voiceURI === "string" ? p.voiceURI : "",
+        voiceId: typeof p.voiceId === "string" && p.voiceId ? p.voiceId : DEFAULT_VOICE_ID,
         rate: typeof p.rate === "number" ? Math.max(0.85, Math.min(1.3, p.rate)) : 1.0,
-        pitch: typeof p.pitch === "number" ? Math.max(0.85, Math.min(1.15, p.pitch)) : 1.0,
+        tone: typeof p.tone === "string" && VALID_TONES.has(p.tone) ? (p.tone as VoiceTone) : "chat",
       };
     }
   } catch {
     // 忽略异常
   }
-  return { enabled: true, voiceURI: DEFAULT_SERVER_VOICE_URI, rate: 1.0, pitch: 1.0 };
+  return { enabled: true, voiceId: DEFAULT_VOICE_ID, rate: 1.0, tone: "chat" };
 }
 
 function nowTime(): string {
@@ -242,68 +244,39 @@ export default function App() {
     noticeTimer.current = window.setTimeout(() => setNotice(null), 4600);
   }, []);
 
-  // 优先加载后端 edge-tts 神经网络音色，同时保留浏览器本地语音作为备选
+  // 加载后端豆包 Seed-TTS 2.0 音色列表
   useEffect(() => {
     let cancelled = false;
-    let serverOpts: VoiceOption[] = [];
-
-    const syncList = () => {
-      if (cancelled) return;
-      const browserOpts = listBrowserVoices();
-      const merged = [...serverOpts, ...browserOpts];
-      setVoices(merged);
-      setVoiceSettings((prev) => {
-        if (prev.voiceURI && merged.some((v) => v.voiceURI === prev.voiceURI)) {
-          return prev;
-        }
-        if (serverOpts.length > 0) {
-          return { ...prev, voiceURI: serverOpts[0].voiceURI };
-        }
-        return prev.voiceURI ? prev : { ...prev, voiceURI: browserOpts[0]?.voiceURI ?? "" };
-      });
-    };
-
-    syncList();
     fetchServerVoices()
       .then((list) => {
-        serverOpts = list;
         if (cancelled) return;
-        syncList();
-        // 旧版存档里如果存的是机械离线音色，首次升级自动切到晓晓神经网络音色
+        setVoices(list);
         setVoiceSettings((prev) => {
-          if (
-            list.length > 0 &&
-            prev.voiceURI &&
-            !prev.voiceURI.startsWith("edge:") &&
-            /huihui|kangkang|yaoyao/i.test(prev.voiceURI)
-          ) {
-            return { ...prev, voiceURI: list[0].voiceURI };
+          if (list.length > 0 && !list.some((v) => v.id === prev.voiceId)) {
+            return { ...prev, voiceId: list[0].id };
           }
           return prev;
         });
       })
-      .catch(() => {
-        // 离线或旧后端未上线 /api/tts 时安静回落到浏览器语音
+      .catch((err) => {
+        if (!cancelled) {
+          showNotice(`加载豆包音色失败：${err instanceof Error ? err.message : String(err)}`);
+        }
       });
-
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.addEventListener("voiceschanged", syncList);
-      return () => {
-        cancelled = true;
-        window.speechSynthesis.removeEventListener("voiceschanged", syncList);
-      };
-    }
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [showNotice]);
 
   useEffect(() => {
-    const speaker = new SentenceSpeaker((isSpeaking) => setSpeaking(isSpeaking));
+    const speaker = new SentenceSpeaker(
+      (isSpeaking) => setSpeaking(isSpeaking),
+      (msg) => showNotice(msg),
+    );
     speaker.updateSettings(voiceSettings);
     speakerRef.current = speaker;
     return () => speaker.stop();
-  }, []);
+  }, [showNotice]);
 
   useEffect(() => {
     speakerRef.current?.updateSettings(voiceSettings);
@@ -753,6 +726,7 @@ export default function App() {
         settings={voiceSettings}
         voices={voices}
         onChange={(patch) => setVoiceSettings((prev) => ({ ...prev, ...patch }))}
+        onError={showNotice}
       />
 
       {notice && (

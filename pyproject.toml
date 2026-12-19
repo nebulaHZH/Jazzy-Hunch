@@ -5,7 +5,7 @@ description = "A minimal, educational Super Teacher Agent built with PydanticAI.
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "edge-tts>=7.4.2",
+    "aiohttp>=3.10.0",
     "fastapi>=0.168.3",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.10",
