@@ -144,11 +144,11 @@ class ChatService:
 
         if mode == "guided":
             sections.append(
-                "[当前共学模式: 手把手推导（guided）。请每轮调用 set_guide_state 同步进度点、短选项、是否真懂与情绪，一轮只推一小步。]"
+                "[当前共学模式: 手把手推导（guided）。按需调用 set_guide_state 同步进度与情绪；不必每轮都出选项或提问（没问题要选时 quick_choices 传 []），讲完或点头回应完可以直接留白停顿。]"
             )
         elif mode == "free":
             sections.append(
-                "[当前共学模式: 自由书桌（free）。轻松陪聊陪写，按需使用道具工具和 annotate_code。]"
+                "[当前共学模式: 自由书桌（free）。安静松弛地陪着，不必每轮结尾抛问题；按需调用道具工具和 annotate_code。]"
             )
 
         desk_parts: list[str] = []

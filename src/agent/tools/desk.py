@@ -126,8 +126,8 @@ def set_guide_state(
     """同步「手把手推导」的进度点、快捷选项、理解状态与小灵当前语气情绪。
 
     - step_index 从 1 开始递增，total_steps 为本次推导预计总步数（建议 3~6 步）。
-    - quick_choices 最多 3 个短选项（每个 2~14 字），方便学生点击或直接开口回答。
-    - 只有学生真正答对或用自己话讲清当前步时，才将 understood 设为 True。
+    - quick_choices 为可选字段：最多 3 个短选项（每个 2~14 字）；本轮没有提问或想留白时直接传 []。
+    - 感觉学生已经顺通这一小步时将 understood 设为 True，不必每次都强迫复述。
     """
     safe_total = max(1, min(8, int(total_steps)))
     safe_index = max(1, min(safe_total, int(step_index)))

@@ -774,7 +774,7 @@ export default function App() {
         if (speaking) return;
         if (code.length < 12) return;
         if (code === lastInspectedCodeRef.current) return;
-        if (Date.now() - lastInspectAtRef.current < 25_000) return;
+        if (Date.now() - lastInspectAtRef.current < 60_000) return;
       } else if (!code) {
         showNotice("先在代码框里写两行，小灵才能帮你瞄一眼哦～");
         return;
@@ -844,7 +844,7 @@ export default function App() {
 
       if (kind === "delete") {
         deleteStreakRef.current += 1;
-        if (deleteStreakRef.current >= 4) {
+        if (deleteStreakRef.current >= 6) {
           deleteStreakRef.current = 0;
           void runProactiveCodeCheck(false);
         }
@@ -855,7 +855,7 @@ export default function App() {
       if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
       idleTimerRef.current = window.setTimeout(() => {
         void runProactiveCodeCheck(false);
-      }, 7500);
+      }, 18_000);
     },
     [runProactiveCodeCheck],
   );
@@ -889,7 +889,7 @@ export default function App() {
     setShelfOpen(false);
     void speakAndStream({
       session: fresh,
-      prompt: `我带来了《${m.filename}》（资料 ID=${m.material_id}）。先用 get_student_message 认识我，再 read_material 读开头。像坐在对面的朋友一样先轻松打招呼开个小玩笑，再引出第 1 个核心点问我一句。`,
+      prompt: `我带来了《${m.filename}》（资料 ID=${m.material_id}）。先用 get_student_message 认识我，再 read_material 读开头。像坐在旁边的朋友一样轻松打个招呼、随口提一下开头大概讲什么就好，不必一上来就拷问我。`,
       visibleText: `嘿，陪我看看《${m.filename}》吧。`,
       extraMaterialIds: [m.material_id],
       titleIfEmpty: `陪学：${m.filename}`,
@@ -921,7 +921,7 @@ export default function App() {
     setNudge(null);
     void speakAndStream({
       session: activeSession,
-      prompt: `我改好了代码框里的 ${language} 代码${title ? `（${title}）` : ""}，请结合代码行号帮我看看哪里写得好、哪里有坑。若有问题用 annotate_code 圈出最关键的 1 行并反问提示我，别直接贴完答案。`,
+      prompt: `我改好了代码框里的 ${language} 代码${title ? `（${title}）` : ""}，帮我瞄一眼。有明显坑就用 annotate_code 标出最关键的 1 行并顺口提一句；写对了就简短点个赞，不用每回都考我。`,
       visibleText: `我改好这段 ${language} 代码了，你看看？`,
     });
   };
@@ -931,7 +931,7 @@ export default function App() {
     const text = notes.trim();
     void speakAndStream({
       session: activeSession,
-      prompt: `我在草稿纸上写了：\n${text || "（画了手写草图）"}${hasDrawing ? "\n（注：目前还没传草图图像，请先结合文字回应）" : ""}\n帮我看看思路顺不顺，有跳步就反问我。`,
+      prompt: `我在草稿纸上写了：\n${text || "（画了手写草图）"}${hasDrawing ? "\n（注：目前还没传草图图像，请先结合文字回应）" : ""}\n帮我看看顺不顺，有跳步轻轻点一下就行，顺的话直接说顺。`,
       visibleText: text ? `草稿：${text.slice(0, 80)}` : "我画了草图，帮我理一下思路。",
     });
   };
@@ -940,7 +940,7 @@ export default function App() {
     if (streaming) return;
     void speakAndStream({
       session: activeSession,
-      prompt: `照着这张${title || "示意图"}：\n\`\`\`mermaid\n${code}\n\`\`\`\n用大白话按箭头给我讲一遍，讲完问我一句。`,
+      prompt: `照着这张${title || "示意图"}：\n\`\`\`mermaid\n${code}\n\`\`\`\n用大白话按箭头简单捋一遍就行，说完先让我自己瞄两眼。`,
       visibleText: `照着这张图，用大白话讲一遍？`,
     });
   };
@@ -1156,7 +1156,7 @@ export default function App() {
             </div>
           ) : (
             <span className="text-[11.5px] text-[#837766]">
-              抓标题拖动 · 右下角缩放 · 写代码停顿或连删会轻声提醒
+              抓标题拖动 · 右下角缩放 · 平时安静陪着，卡久了才轻轻递一句
             </span>
           )}
 
@@ -1200,7 +1200,7 @@ export default function App() {
                             : speaking
                               ? "正在说给你听"
                               : glance === "desk"
-                                ? "正瞄着你写的代码"
+                                ? "在旁边陪你写着"
                                 : handsFree
                                   ? "连麦中，说完自动发"
                                   : "就在你手边，随时开口"}
@@ -1354,9 +1354,9 @@ export default function App() {
                           visibleText: "有点绕，换个讲法",
                         })
                       }
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#fdf6ea] hover:bg-[#faecd3] border border-[#edd9b4] text-[12px] text-[#8a5e18] transition-colors disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11.5px] text-[#8b7e6b] hover:text-[#1b6fc2] transition-colors disabled:opacity-50"
                     >
-                      <HelpCircle className="w-3.5 h-3.5" />
+                      <HelpCircle className="w-3 h-3" />
                       有点绕，换个讲法
                     </button>
                   </>
