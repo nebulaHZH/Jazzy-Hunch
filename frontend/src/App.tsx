@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { BookShelfDrawer } from "./components/BookShelfDrawer";
-import { CompanionOrb, type OrbMood } from "./components/CompanionOrb";
+import { CompanionOrb, EMOTION_META, renderInlineCaption, type OrbMood } from "./components/CompanionOrb";
 import { DemoStage } from "./components/DemoStage";
 import {
   InlineCodeBlock,
@@ -763,241 +763,342 @@ export default function App() {
       {demoMode ? (
         <DemoStage
           voiceSettings={voiceSettings}
-          onExitDemo={() => setDemoMode(false)}
           onNotice={showNotice}
         />
       ) : (
-      /* 唯一专注舞台：只有陪伴光球 + 此刻这一拍的话 + 按需出现的道具（不展示对话记录） */
-      <main className="flex-1 w-full max-w-[780px] mx-auto px-5 py-5 md:py-7 flex flex-col items-center justify-center gap-5">
-        <CompanionOrb
-          mood={orbMood}
-          caption={captionText}
-          onClick={() => {
-            if (speaking) speakerRef.current?.stop();
-            else toggleMic();
-          }}
-        />
-
-        {activeTools.length > 0 && streaming && (
-          <p className="text-[11.5px] text-[#8d8578] -mt-3">
-            正在{humanizeToolName(activeTools[activeTools.length - 1].tool_name)}…
-          </p>
-        )}
-
-        {/* 当下这一刻摆到你面前的道具（AI 要你画草稿/写代码/看图时自动出现） */}
-        {activeProp && (
-          <div className="w-full">
-            {activeProp.desk_action === "scratchpad" && (
-              <InlineScratchBlock
-                title={activeProp.title}
-                prompt={activeProp.prompt}
-                starterNotes={activeProp.starter_notes}
-                streaming={streaming}
-                onSubmit={handleSubmitScratchpad}
-                onDismiss={() => setActiveProp(null)}
-              />
-            )}
-            {activeProp.desk_action === "code_lab" && (
-              <InlineCodeBlock
-                initialCode={activeProp.starter_code}
-                language={activeProp.language}
-                title={activeProp.title}
-                task={activeProp.task}
-                streaming={streaming}
-                onSubmitCode={handleSubmitInlineCode}
-                onDismiss={() => setActiveProp(null)}
-              />
-            )}
-            {activeProp.desk_action === "diagram" && (
-              <InlineMermaidBlock
-                title={activeProp.title}
-                mermaidCode={activeProp.mermaid_code}
-                caption={activeProp.caption}
-                streaming={streaming}
-                onAskDiagram={handleAskDiagram}
-              />
-            )}
-            {activeProp.desk_action === "reference" && (
-              <InlineRefBlock
-                materialId={activeProp.material_id}
-                filename={activeProp.filename}
-                heading={activeProp.heading}
-                excerpt={activeProp.excerpt}
-                highlightNote={activeProp.highlight_note}
-                onAskQuote={handleAskQuote}
-                onDismiss={() => setActiveProp(null)}
-              />
-            )}
-          </div>
-        )}
-
-        {/* 主交互条 */}
-        <div className="w-full max-w-[600px] flex flex-col sm:flex-row items-center gap-2.5 pt-2">
-          <button
-            type="button"
-            onClick={toggleMic}
-            className={[
-              "rounded-full px-5 py-2.5 text-[13.5px] font-medium flex items-center gap-2 shrink-0 transition-all shadow-sm active:scale-95",
-              listening
-                ? "bg-[#0f8b9d] text-white shadow-[0_8px_22px_-8px_rgba(15,139,157,0.65)]"
-                : "bg-[#1b6fc2] hover:bg-[#145ca3] text-white shadow-[0_8px_22px_-8px_rgba(27,111,194,0.45)]",
-            ].join(" ")}
-          >
-            {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-            {listening ? "说完点我" : "开口说话"}
-          </button>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleSendTyped();
-            }}
-            className="w-full flex-1 flex items-center gap-1.5 rounded-full bg-white border border-[#e3ddd2] pl-4 pr-1.5 py-1.5 shadow-[0_4px_16px_-10px_rgba(30,40,50,0.12)] focus-within:ring-2 focus-within:ring-[#1b6fc2]/25"
-          >
-            <input
-              ref={textInputRef}
-              value={typedText}
-              onChange={(e) => setTypedText(e.target.value)}
-              placeholder="不方便说话？直接在这接一句…"
-              className="flex-1 min-w-0 bg-transparent text-[13.5px] focus:outline-none placeholder:text-[#988f80]"
-            />
-            {streaming ? (
+      /* 统一「左小灵贴身陪讲 · 右宽敞书桌」布局，一进来就是稳稳的共学画面 */
+      <main
+        className="flex-1 w-full"
+        style={{
+          backgroundImage: `radial-gradient(640px 360px at 18% 28%, ${EMOTION_META[voiceSettings.tone].ambient}, transparent 70%)`,
+        }}
+      >
+        <div className="w-full max-w-[1240px] mx-auto px-5 md:px-8 pt-6 pb-8 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
+          {/* 左侧：小灵始终在视线平齐的位置陪你 */}
+          <aside className="w-full lg:w-[356px] shrink-0 lg:sticky lg:top-[76px] flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-3 px-1">
+              <div className="flex items-center gap-3 min-w-0">
+                <CompanionOrb
+                  mood={orbMood}
+                  emotion={voiceSettings.tone}
+                  size="sm"
+                  hideText
+                  onClick={() => {
+                    if (speaking) speakerRef.current?.stop();
+                    else toggleMic();
+                  }}
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[14.5px] font-semibold text-[#1d2b3b]">小灵</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ${EMOTION_META[voiceSettings.tone].badge}`}
+                    >
+                      {EMOTION_META[voiceSettings.tone].label}
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] text-[#7c7466] truncate">
+                    {activeTools.length > 0 && streaming
+                      ? `正在${humanizeToolName(activeTools[activeTools.length - 1].tool_name)}…`
+                      : listening
+                        ? "我在听…"
+                        : streaming
+                          ? "我想一下怎么讲…"
+                          : speaking
+                            ? "正在说给你听"
+                            : "就在你手边，随时开口"}
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={() => {
-                  abortRef.current?.abort();
-                  speakerRef.current?.stop();
-                }}
-                className="w-8 h-8 rounded-full bg-[#c45443] text-white flex items-center justify-center shrink-0"
-                title="打断"
+                onClick={toggleMic}
+                title={listening ? "说完点我" : "开口说话"}
+                className={[
+                  "w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all shadow-sm active:scale-95",
+                  listening
+                    ? "bg-[#0f8b9d] text-white"
+                    : "bg-[#1b6fc2] hover:bg-[#145ca3] text-white",
+                ].join(" ")}
               >
-                <Square className="w-3 h-3 fill-current" />
+                {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
               </button>
+            </div>
+
+            {/* AI 当前这一拍的说话白卡片 */}
+            <div className="rounded-3xl bg-white/95 backdrop-blur-sm border border-[#e9e2d5] shadow-[0_14px_38px_-24px_rgba(24,36,52,0.22)] overflow-hidden">
+              <div
+                className="px-5 py-4 text-[15.5px] leading-[1.78] font-medium text-[#1c2a3a] whitespace-pre-line break-words transition-colors duration-500"
+                style={{ borderLeft: `3.5px solid ${EMOTION_META[voiceSettings.tone].accent}` }}
+              >
+                {renderInlineCaption(captionText)}
+              </div>
+            </div>
+
+            {/* 输入栏 */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSendTyped();
+              }}
+              className="w-full flex items-center gap-1.5 rounded-full bg-white border border-[#e2dbd0] pl-4 pr-1.5 py-1.5 shadow-[0_8px_22px_-16px_rgba(24,36,50,0.22)] focus-within:ring-2 focus-within:ring-[#1b6fc2]/22"
+            >
+              <input
+                ref={textInputRef}
+                value={typedText}
+                onChange={(e) => setTypedText(e.target.value)}
+                placeholder="不方便说话？直接在这接一句…"
+                className="flex-1 min-w-0 bg-transparent text-[13.5px] focus:outline-none placeholder:text-[#988f80]"
+              />
+              {streaming ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    abortRef.current?.abort();
+                    speakerRef.current?.stop();
+                  }}
+                  className="w-8 h-8 rounded-full bg-[#c45443] text-white flex items-center justify-center shrink-0"
+                  title="打断"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!typedText.trim()}
+                  className="w-8 h-8 rounded-full bg-[#eef2f6] enabled:bg-[#1b6fc2] enabled:text-white text-[#9aa8b6] flex items-center justify-center shrink-0 transition-colors"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+              )}
+            </form>
+          </aside>
+
+          {/* 右侧：宽敞书桌 */}
+          <section className="flex-1 min-w-0 w-full space-y-3.5">
+            {activeProp ? (
+              <div className="[&>*]:my-0">
+                {activeProp.desk_action === "scratchpad" && (
+                  <InlineScratchBlock
+                    title={activeProp.title}
+                    prompt={activeProp.prompt}
+                    starterNotes={activeProp.starter_notes}
+                    streaming={streaming}
+                    onSubmit={handleSubmitScratchpad}
+                    onDismiss={() => setActiveProp(null)}
+                  />
+                )}
+                {activeProp.desk_action === "code_lab" && (
+                  <InlineCodeBlock
+                    initialCode={activeProp.starter_code}
+                    language={activeProp.language}
+                    title={activeProp.title}
+                    task={activeProp.task}
+                    streaming={streaming}
+                    onSubmitCode={handleSubmitInlineCode}
+                    onDismiss={() => setActiveProp(null)}
+                  />
+                )}
+                {activeProp.desk_action === "diagram" && (
+                  <InlineMermaidBlock
+                    title={activeProp.title}
+                    mermaidCode={activeProp.mermaid_code}
+                    caption={activeProp.caption}
+                    compact
+                    streaming={streaming}
+                    onAskDiagram={handleAskDiagram}
+                    onDismiss={() => setActiveProp(null)}
+                  />
+                )}
+                {activeProp.desk_action === "reference" && (
+                  <InlineRefBlock
+                    materialId={activeProp.material_id}
+                    filename={activeProp.filename}
+                    heading={activeProp.heading}
+                    excerpt={activeProp.excerpt}
+                    highlightNote={activeProp.highlight_note}
+                    onAskQuote={handleAskQuote}
+                    onDismiss={() => setActiveProp(null)}
+                  />
+                )}
+              </div>
             ) : (
-              <button
-                type="submit"
-                disabled={!typedText.trim()}
-                className="w-8 h-8 rounded-full bg-[#eef2f6] enabled:bg-[#1b6fc2] enabled:text-white text-[#9aa8b6] flex items-center justify-center shrink-0 transition-colors"
-              >
-                <ArrowUp className="w-4 h-4" />
-              </button>
+              <div className="rounded-3xl border border-dashed border-[#dfd7c8] bg-white/50 min-h-[300px] p-8 flex flex-col items-center justify-center text-center gap-4">
+                <div className="space-y-1.5 max-w-[360px]">
+                  <p className="text-[14.5px] font-medium text-[#3b3429]">
+                    {isEmpty ? "书桌已经铺好啦" : "桌面上暂时空着"}
+                  </p>
+                  <p className="text-[12.5px] leading-relaxed text-[#827868]">
+                    {isEmpty
+                      ? "递份资料开聊，或者直接摊开代码框、草稿纸，聊到哪儿这里就跟着展开。"
+                      : "继续跟左边的小灵聊，或者随时点下面掀开代码框、草稿纸。"}
+                  </p>
+                </div>
+                {isEmpty && (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploading}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#1b6fc2] font-medium"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      {uploading ? "上传中…" : "递份资料开聊"}
+                    </button>
+                    {materials.slice(0, 3).map((m) => (
+                      <button
+                        key={m.material_id}
+                        type="button"
+                        onClick={() => startFromMaterial(m)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-[#1b6fc2]" />
+                        陪我聊《{m.filename}》
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveProp({
+                        desk_action: "code_lab",
+                        title: "练习写代码",
+                        language: "python",
+                        task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
+                        starter_code: "",
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
+                  >
+                    <Code2 className="w-3.5 h-3.5 text-[#1b6fc2]" />
+                    打开代码编辑器
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveProp({
+                        desk_action: "scratchpad",
+                        title: "随手草稿纸",
+                        prompt: "写推导或切「画草图」涂画，弄完递给小灵看。",
+                        starter_notes: "",
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
+                  >
+                    <PenTool className="w-3.5 h-3.5 text-[#1b6fc2]" />
+                    要张草稿纸
+                  </button>
+                </div>
+              </div>
             )}
-          </form>
-        </div>
 
-        {/* 首次开场快捷资料 */}
-        {isEmpty ? (
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#1b6fc2] font-medium"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              {uploading ? "上传中…" : "递份资料开聊"}
-            </button>
-            {materials.slice(0, 3).map((m) => (
-              <button
-                key={m.material_id}
-                type="button"
-                onClick={() => startFromMaterial(m)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
-              >
-                <FileText className="w-3.5 h-3.5 text-[#1b6fc2]" />
-                陪我聊《{m.filename}》
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() =>
-                setActiveProp({
-                  desk_action: "code_lab",
-                  title: "练习写代码",
-                  language: "python",
-                  task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
-                  starter_code: "",
-                })
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
-            >
-              <Code2 className="w-3.5 h-3.5 text-[#1b6fc2]" />
-              打开代码编辑器
-            </button>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-center gap-3 text-[12px] text-[#83796a]">
-            <button
-              type="button"
-              onClick={() =>
-                setActiveProp({
-                  desk_action: "code_lab",
-                  title: "练习写代码",
-                  language: "python",
-                  task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
-                  starter_code: "",
-                })
-              }
-              className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
-            >
-              <Code2 className="w-3.5 h-3.5" />
-              写代码
-            </button>
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() =>
-                setActiveProp({
-                  desk_action: "scratchpad",
-                  title: "随手草稿纸",
-                  prompt: "写推导或切「画草图」涂画，弄完递给小灵看。",
-                  starter_notes: "",
-                })
-              }
-              className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
-            >
-              <PenTool className="w-3.5 h-3.5" />
-              要张草稿纸
-            </button>
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() =>
-                void speakAndStream({
-                  session: activeSession,
-                  prompt: "歇口气，讲个跟刚才话题有关的小笑话或轻松家常吧。",
-                  visibleText: "讲个笑话歇口气",
-                })
-              }
-              className="hover:text-[#1b6fc2]"
-            >
-              讲个笑话
-            </button>
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() =>
-                void speakAndStream({
-                  session: activeSession,
-                  prompt: "给我出个小场景考考我刚才这点，别给答案。",
-                  visibleText: "考考我",
-                })
-              }
-              className="hover:text-[#1b6fc2]"
-            >
-              考考我
-            </button>
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() => setRecapOpen(true)}
-              className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
-            >
-              <History className="w-3.5 h-3.5" />
-              看一眼刚才
-            </button>
-          </div>
-        )}
+            {/* 书桌底部安静工具条 */}
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1 pt-1 text-[12px] text-[#7a7060]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveProp({
+                      desk_action: "code_lab",
+                      title: "练习写代码",
+                      language: "python",
+                      task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
+                      starter_code: "",
+                    })
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors border ${
+                    activeProp?.desk_action === "code_lab"
+                      ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
+                      : "border-transparent hover:bg-[#efebe2] text-[#6d6252]"
+                  }`}
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  写代码
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveProp({
+                      desk_action: "scratchpad",
+                      title: "随手草稿纸",
+                      prompt: "写推导或切「画草图」涂画，弄完递给小灵看。",
+                      starter_notes: "",
+                    })
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors border ${
+                    activeProp?.desk_action === "scratchpad"
+                      ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
+                      : "border-transparent hover:bg-[#efebe2] text-[#6d6252]"
+                  }`}
+                >
+                  <PenTool className="w-3.5 h-3.5" />
+                  草稿纸
+                </button>
+                {materials.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveProp({
+                        desk_action: "reference",
+                        material_id: materials[0].material_id,
+                        filename: materials[0].filename,
+                      })
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors border ${
+                      activeProp?.desk_action === "reference"
+                        ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
+                        : "border-transparent hover:bg-[#efebe2] text-[#6d6252]"
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    翻资料
+                  </button>
+                )}
+              </div>
+
+              {!isEmpty && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void speakAndStream({
+                        session: activeSession,
+                        prompt: "歇口气，讲个跟刚才话题有关的小笑话或轻松家常吧。",
+                        visibleText: "讲个笑话歇口气",
+                      })
+                    }
+                    className="hover:text-[#1b6fc2]"
+                  >
+                    讲个笑话
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void speakAndStream({
+                        session: activeSession,
+                        prompt: "给我出个小场景考考我刚才这点，别给答案。",
+                        visibleText: "考考我",
+                      })
+                    }
+                    className="hover:text-[#1b6fc2]"
+                  >
+                    考考我
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecapOpen(true)}
+                    className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    看一眼刚才
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
       </main>
       )}
 

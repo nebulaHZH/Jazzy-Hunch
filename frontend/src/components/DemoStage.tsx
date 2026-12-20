@@ -35,7 +35,6 @@ import { InlineMermaidBlock, InlineRefBlock, InlineScratchBlock } from "./Inline
 
 interface DemoStageProps {
   voiceSettings: VoiceSettings;
-  onExitDemo: () => void;
   onNotice: (msg: string) => void;
 }
 
@@ -48,7 +47,7 @@ const PROP_META: { kind: DeskToolKind; label: string; icon: typeof Code2 }[] = [
   { kind: "reference", label: "参考原文", icon: BookOpen },
 ];
 
-export function DemoStage({ voiceSettings, onExitDemo, onNotice }: DemoStageProps) {
+export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
   const [subMode, setSubMode] = useState<DemoSubMode>("guided");
 
   // ===== 「手把手推导」状态 =====
@@ -413,7 +412,6 @@ export function DemoStage({ voiceSettings, onExitDemo, onNotice }: DemoStageProp
   }, [code, openProps, subMode]);
 
   const meta = EMOTION_META[emotion];
-  const hasProps = openProps.length > 0;
   // 在右侧书桌中：示意图始终排在上面（宽扁横条），代码/草稿/原文紧跟下面，视野最稳
   const orderedProps = useMemo(() => {
     const rank: Record<DeskToolKind, number> = {
@@ -503,8 +501,8 @@ export function DemoStage({ voiceSettings, onExitDemo, onNotice }: DemoStageProp
     );
   };
 
-  const renderInputBox = (wide = false) => (
-    <div className={`w-full space-y-1.5 ${wide ? "max-w-[600px]" : ""}`}>
+  const renderInputBox = () => (
+    <div className="w-full space-y-1.5">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -517,8 +515,8 @@ export function DemoStage({ voiceSettings, onExitDemo, onNotice }: DemoStageProp
           onChange={(e) => setTypedText(e.target.value)}
           placeholder={
             subMode === "guided"
-              ? "用自己的话接一句，或说“没懂”“讲个笑话”…"
-              : "直接问：这行对不对 / 讲个笑话 / 先别管我…"
+              ? "用自己的话接一句，或喊“没懂”…"
+              : "直接问：这行对不对 / 先别管我…"
           }
           className="flex-1 min-w-0 bg-transparent text-[13.5px] focus:outline-none placeholder:text-[#988f80]"
         />
@@ -535,16 +533,6 @@ export function DemoStage({ voiceSettings, onExitDemo, onNotice }: DemoStageProp
           <span className="w-1.5 h-1.5 rounded-full bg-[#26c48c] shrink-0" />
           <span className="truncate">{contextLabel}</span>
         </span>
-        {!hasProps && (
-          <button
-            type="button"
-            onClick={() => speakWithTone(caption, emotion)}
-            className="inline-flex items-center gap-1 text-[#1b6fc2] hover:underline shrink-0"
-          >
-            <Volume2 className="w-3 h-3" />
-            听当前语气
-          </button>
-        )}
       </div>
     </div>
   );
@@ -645,10 +633,10 @@ export function DemoStage({ voiceSettings, onExitDemo, onNotice }: DemoStageProp
     <main
       className="relative flex-1 w-full flex flex-col overflow-x-hidden"
       style={{
-        backgroundImage: `radial-gradient(640px 360px at ${hasProps ? "18%" : "50%"} ${hasProps ? "28%" : "22%"}, ${meta.ambient}, transparent 70%)`,
+        backgroundImage: `radial-gradient(640px 360px at 18% 28%, ${meta.ambient}, transparent 70%)`,
       }}
     >
-      {/* 精简一行副顶栏：模式切换 + 轻进度点 + 返回 */}
+      {/* 精简一行副顶栏：模式切换 + 轻进度点 */}
       <div className="w-full max-w-[1240px] mx-auto px-5 md:px-8 pt-2 pb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-full bg-[#efeae0] p-0.5 text-[12px]">
           <button
@@ -712,143 +700,129 @@ export function DemoStage({ voiceSettings, onExitDemo, onNotice }: DemoStageProp
           </span>
         )}
 
-        <button
-          type="button"
-          onClick={onExitDemo}
-          className="text-[12px] text-[#7c6e58] hover:text-[#1b6fc2] transition-colors"
-        >
-          返回真实对话 →
-        </button>
+        <span className="hidden sm:inline-block w-[88px]" aria-hidden />
       </div>
 
-      {/* 形态 A：桌面空着时（如第 1 步），清净居中的咖啡桌对聊态 */}
-      {!hasProps ? (
-        <div className="flex-1 w-full max-w-[740px] mx-auto px-5 py-8 flex flex-col items-center justify-center gap-6 text-center">
-          <CompanionOrb
-            mood={orbMood}
-            emotion={emotion}
-            glance="center"
-            size="lg"
-            hideText
-            onClick={() => {
-              if (speaking) speakerRef.current?.stop();
-              else speakWithTone(caption, emotion);
-            }}
-          />
+      {/* 始终固定「左小灵贴身陪讲 · 右宽敞书桌」，从第 1 秒起零跳变 */}
+      <div className="flex-1 w-full max-w-[1240px] mx-auto px-5 md:px-8 pt-2 pb-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
+        {/* 左侧：小灵就在你手边说话、眼神偶尔往桌面瞟 */}
+        <aside className="w-full lg:w-[356px] shrink-0 lg:sticky lg:top-[72px] flex flex-col gap-4 lg:pt-2">
+          <div className="flex items-center justify-between gap-3 px-1">
+            <div className="flex items-center gap-3 min-w-0">
+              <CompanionOrb
+                mood={orbMood}
+                emotion={emotion}
+                glance={glance}
+                size="sm"
+                hideText
+                onClick={() => {
+                  if (speaking) speakerRef.current?.stop();
+                  else speakWithTone(caption, emotion);
+                }}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[14.5px] font-semibold text-[#1d2b3b]">小灵</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium transition-colors duration-300 ${meta.badge}`}
+                  >
+                    {meta.label}
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-[#7c7466] truncate">
+                  {thinking
+                    ? "我想一下怎么讲…"
+                    : speaking
+                      ? "正在说给你听"
+                      : glance === "desk"
+                        ? "正瞄着你写的代码"
+                        : "就在你手边，随时接话"}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => speakWithTone(caption, emotion)}
+              title={voiceSettings.enabled ? "按当前情绪用豆包朗读" : "请先在右上角开启声音"}
+              className="w-8 h-8 rounded-full bg-white/90 hover:bg-white border border-[#e6dfd2] text-[#1b6fc2] flex items-center justify-center shrink-0 transition-colors"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
-          <div className="space-y-3">
-            <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-medium ${meta.badge}`}>
-              小灵 · {meta.label}
-            </span>
-            <p className="text-[21px] md:text-[25px] leading-[1.62] font-medium text-[#1c2a3a] tracking-tight max-w-[600px] mx-auto">
+          {/* AI 说话主卡片：就在眼神平齐的位置，贴着情绪色边条 */}
+          <div className="rounded-3xl bg-white/95 backdrop-blur-sm border border-[#e9e2d5] shadow-[0_14px_38px_-24px_rgba(24,36,52,0.22)] overflow-hidden">
+            <div
+              className="px-5 py-4 text-[15.5px] leading-[1.78] font-medium text-[#1c2a3a] whitespace-pre-line break-words transition-colors duration-500"
+              style={{ borderLeft: `3.5px solid ${meta.accent}` }}
+            >
               {renderInlineCaption(caption)}
-            </p>
-          </div>
-
-          {renderChoices("center")}
-          <div className="w-full max-w-[640px] flex flex-col items-center gap-3 pt-2">
-            {renderInputBox(true)}
-            <div className="w-full">{renderDock()}</div>
-          </div>
-        </div>
-      ) : (
-        /* 形态 B：摊开图/代码/草稿时，左侧「小灵贴身陪讲」，右侧「宽敞书桌」 */
-        <div className="flex-1 w-full max-w-[1240px] mx-auto px-5 md:px-8 pt-2 pb-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
-          {/* 左侧：小灵就在你手边说话、眼神偶尔往桌面瞟 */}
-          <aside className="w-full lg:w-[356px] shrink-0 lg:sticky lg:top-[72px] flex flex-col gap-4 lg:pt-2">
-            <div className="flex items-center justify-between gap-3 px-1">
-              <div className="flex items-center gap-3 min-w-0">
-                <CompanionOrb
-                  mood={orbMood}
-                  emotion={emotion}
-                  glance={glance}
-                  size="sm"
-                  hideText
-                  onClick={() => {
-                    if (speaking) speakerRef.current?.stop();
-                    else speakWithTone(caption, emotion);
-                  }}
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[14.5px] font-semibold text-[#1d2b3b]">小灵</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium transition-colors duration-300 ${meta.badge}`}
-                    >
-                      {meta.label}
-                    </span>
-                  </div>
-                  <p className="text-[11.5px] text-[#7c7466] truncate">
-                    {thinking
-                      ? "我想一下怎么讲…"
-                      : speaking
-                        ? "正在说给你听"
-                        : glance === "desk"
-                          ? "正瞄着你写的代码"
-                          : "就在你手边，随时接话"}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => speakWithTone(caption, emotion)}
-                title={voiceSettings.enabled ? "按当前情绪用豆包朗读" : "请先在右上角开启声音"}
-                className="w-8 h-8 rounded-full bg-white/90 hover:bg-white border border-[#e6dfd2] text-[#1b6fc2] flex items-center justify-center shrink-0 transition-colors"
-              >
-                <Volume2 className="w-3.5 h-3.5" />
-              </button>
             </div>
 
-            {/* AI 说话主卡片：就在眼神平齐的位置，贴着情绪色边条 */}
-            <div className="rounded-3xl bg-white/95 backdrop-blur-sm border border-[#e9e2d5] shadow-[0_14px_38px_-24px_rgba(24,36,52,0.22)] overflow-hidden">
-              <div
-                className="px-5 py-4 text-[15.5px] leading-[1.78] font-medium text-[#1c2a3a] whitespace-pre-line break-words transition-colors duration-500"
-                style={{ borderLeft: `3.5px solid ${meta.accent}` }}
-              >
-                {renderInlineCaption(caption)}
-              </div>
-
-              {subMode === "free" && nudge && (
-                <div className="px-5 py-3 bg-[#fffaf0] border-t border-[#f0e4cd] space-y-2">
-                  <p className="text-[12.5px] text-[#6d4b18] leading-relaxed">{nudge.text}</p>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCaption(nudge.hintText);
-                        setEmotion("calm");
-                        setAnnotation(nudge.ann);
-                        speakWithTone(nudge.hintText, "calm");
-                        setNudge(null);
-                      }}
-                      className="rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] text-white px-3 py-1 text-[11.5px] font-medium"
-                    >
-                      给个小提示
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNudge(null);
-                        setQuietMode(true);
-                        setEmotion("warm");
-                        setCaption("好咧，我安静陪着。需要我再点右边「主动提醒」就行。");
-                      }}
-                      className="rounded-full bg-[#f3ede1] hover:bg-[#e8e0cf] text-[#6a5d47] px-3 py-1 text-[11.5px]"
-                    >
-                      先别管我
-                    </button>
-                  </div>
+            {subMode === "free" && nudge && (
+              <div className="px-5 py-3 bg-[#fffaf0] border-t border-[#f0e4cd] space-y-2">
+                <p className="text-[12.5px] text-[#6d4b18] leading-relaxed">{nudge.text}</p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCaption(nudge.hintText);
+                      setEmotion("calm");
+                      setAnnotation(nudge.ann);
+                      speakWithTone(nudge.hintText, "calm");
+                      setNudge(null);
+                    }}
+                    className="rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] text-white px-3 py-1 text-[11.5px] font-medium"
+                  >
+                    给个小提示
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNudge(null);
+                      setQuietMode(true);
+                      setEmotion("warm");
+                      setCaption("好咧，我安静陪着。需要我再点右边「主动提醒」就行。");
+                    }}
+                    className="rounded-full bg-[#f3ede1] hover:bg-[#e8e0cf] text-[#6a5d47] px-3 py-1 text-[11.5px]"
+                  >
+                    先别管我
+                  </button>
                 </div>
-              )}
+              </div>
+            )}
+          </div>
+
+          {renderChoices("left")}
+          {renderInputBox()}
+        </aside>
+
+        {/* 右侧：宽敞书桌，空着时是温润的待摊桌面，有内容时顺势长出图/代码/草稿 */}
+        <section className="flex-1 min-w-0 w-full space-y-3.5">
+          {orderedProps.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-[#dfd7c8] bg-white/50 min-h-[280px] p-8 flex flex-col items-center justify-center text-center gap-4">
+              <div className="space-y-1.5 max-w-[360px]">
+                <p className="text-[14.5px] font-medium text-[#3b3429]">书桌先给你留着</p>
+                <p className="text-[12.5px] leading-relaxed text-[#827868]">
+                  先和左边的小灵聊通这一小步，说到哪儿这里会自动长出流程图、代码框或草稿纸；你也可以随时点下面提前摊开。
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {PROP_META.map(({ kind, label, icon: Icon }) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => toggleProp(kind)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-[#f2f7fd] border border-[#e3ddd0] hover:border-[#1b6fc2] text-[12.5px] text-[#3a4654] transition-colors"
+                  >
+                    <Icon className="w-3.5 h-3.5 text-[#1b6fc2]" />
+                    摊开{label}
+                  </button>
+                ))}
+              </div>
             </div>
-
-            {renderChoices("left")}
-            {renderInputBox(false)}
-          </aside>
-
-          {/* 右侧：宽敞书桌，流程图横条居上，代码/草稿居下舒展排版 */}
-          <section className="flex-1 min-w-0 w-full space-y-3.5">
-            {orderedProps.map((kind) => {
+          ) : (
+            orderedProps.map((kind) => {
               if (kind === "diagram") {
                 return (
                   <div key={`${kind}_${subMode}_${stepIdx}`} className="[&>*]:my-0">
@@ -937,12 +911,12 @@ export function DemoStage({ voiceSettings, onExitDemo, onNotice }: DemoStageProp
                   />
                 </div>
               );
-            })}
+            })
+          )}
 
-            {renderDock()}
-          </section>
-        </div>
-      )}
+          {renderDock()}
+        </section>
+      </div>
     </main>
   );
 }
