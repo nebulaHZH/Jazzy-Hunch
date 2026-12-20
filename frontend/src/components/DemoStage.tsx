@@ -9,6 +9,7 @@ import {
   Code2,
   GitBranch,
   HelpCircle,
+  LayoutGrid,
   PenTool,
   RotateCcw,
   Sparkles,
@@ -31,6 +32,12 @@ import { SentenceSpeaker, type VoiceSettings, type VoiceTone } from "../lib/voic
 import type { DeskToolKind } from "../types/desk";
 import { CodeEditorBlock } from "./CodeEditorBlock";
 import { CompanionOrb, EMOTION_META, renderInlineCaption, type OrbMood } from "./CompanionOrb";
+import {
+  DeskBoard,
+  arrangeDeskRects,
+  type DeskRect,
+  type DeskWindowItem,
+} from "./DeskBoard";
 import { InlineMermaidBlock, InlineRefBlock, InlineScratchBlock } from "./InlineBlocks";
 
 interface DemoStageProps {
@@ -40,12 +47,25 @@ interface DemoStageProps {
 
 type DemoSubMode = "guided" | "free";
 
-const PROP_META: { kind: DeskToolKind; label: string; icon: typeof Code2 }[] = [
-  { kind: "code_lab", label: "代码框", icon: Code2 },
-  { kind: "scratchpad", label: "草稿纸", icon: PenTool },
-  { kind: "diagram", label: "示意图", icon: GitBranch },
-  { kind: "reference", label: "参考原文", icon: BookOpen },
+const PROP_META: {
+  kind: DeskToolKind;
+  label: string;
+  icon: typeof Code2;
+  tone: DeskWindowItem["tone"];
+  minW: number;
+  minH: number;
+}[] = [
+  { kind: "code_lab", label: "代码框", icon: Code2, tone: "dark", minW: 320, minH: 230 },
+  { kind: "scratchpad", label: "草稿纸", icon: PenTool, tone: "warm", minW: 260, minH: 200 },
+  { kind: "diagram", label: "示意图", icon: GitBranch, tone: "light", minW: 280, minH: 170 },
+  { kind: "reference", label: "参考原文", icon: BookOpen, tone: "blue", minW: 260, minH: 180 },
 ];
+
+const DEFAULT_ORDER: DeskToolKind[] = ["diagram", "code_lab", "scratchpad", "reference"];
+
+function orderedIds(ids: DeskToolKind[]): DeskToolKind[] {
+  return [...ids].sort((a, b) => DEFAULT_ORDER.indexOf(a) - DEFAULT_ORDER.indexOf(b));
+}
 
 export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
   const [subMode, setSubMode] = useState<DemoSubMode>("guided");
@@ -58,7 +78,7 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
 
   const activeStep = GUIDED_STEPS[stepIdx];
 
-  // ===== 共享光球与桌面状态 =====
+  // ===== 共享光球与自由书桌状态（支持 4 种材料同时展开、拖动、缩放、最小化） =====
   const [caption, setCaption] = useState(GUIDED_STEPS[0].prompt);
   const [emotion, setEmotion] = useState<VoiceTone>(GUIDED_STEPS[0].tone);
   const [orbMood, setOrbMood] = useState<OrbMood>("idle");
@@ -66,6 +86,11 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
   const [speaking, setSpeaking] = useState(false);
 
   const [openProps, setOpenProps] = useState<DeskToolKind[]>(GUIDED_STEPS[0].props);
+  const openPropsRef = useRef(openProps);
+  openPropsRef.current = openProps;
+  const [rects, setRects] = useState<Record<string, DeskRect>>(() =>
+    arrangeDeskRects(orderedIds(GUIDED_STEPS[0].props)),
+  );
   const [codeSeed, setCodeSeed] = useState(DEMO_INITIAL_CODE);
   const [code, setCode] = useState(DEMO_INITIAL_CODE);
   const [notes, setNotes] = useState(DEMO_INITIAL_NOTES);
@@ -126,6 +151,74 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
     [voiceSettings],
   );
 
+  const setDeskPropsAndLayout = useCallback((nextProps: DeskToolKind[]) => {
+    const ordered = orderedIds(nextProps);
+    setOpenProps(ordered);
+    setRects(arrangeDeskRects(ordered));
+  }, []);
+
+  const bringPropOpen = useCallback((kind: DeskToolKind) => {
+    const prev = openPropsRef.current;
+    const exists = prev.includes(kind);
+    const next = exists ? prev : orderedIds([...prev, kind]);
+    openPropsRef.current = next;
+    if (!exists) setOpenProps(next);
+    setRects((prevRects) => {
+      if (exists && prevRects[kind]) {
+        const maxZ = Math.max(1, ...Object.values(prevRects).map((r) => r.z));
+        return {
+          ...prevRects,
+          [kind]: { ...prevRects[kind], minimized: false, z: maxZ + 1 },
+        };
+      }
+      return arrangeDeskRects(next);
+    });
+  }, []);
+
+  const toggleProp = useCallback(
+    (kind: DeskToolKind) => {
+      if (openProps.includes(kind)) {
+        setRects((prevRects) => {
+          const cur = prevRects[kind];
+          if (!cur) return prevRects;
+          const maxZ = Math.max(1, ...Object.values(prevRects).map((r) => r.z));
+          return {
+            ...prevRects,
+            [kind]: { ...cur, minimized: !cur.minimized, z: cur.minimized ? maxZ + 1 : cur.z },
+          };
+        });
+        return;
+      }
+      const next = orderedIds([...openProps, kind]);
+      setOpenProps(next);
+      setRects(arrangeDeskRects(next));
+    },
+    [openProps],
+  );
+
+  const closeProp = useCallback((kind: DeskToolKind) => {
+    setOpenProps((prev) => prev.filter((k) => k !== kind));
+    setRects((prev) => {
+      const copy = { ...prev };
+      delete copy[kind];
+      return copy;
+    });
+  }, []);
+
+  const minimizeProp = useCallback((kind: DeskToolKind) => {
+    setRects((prev) => {
+      const cur = prev[kind];
+      if (!cur) return prev;
+      return { ...prev, [kind]: { ...cur, minimized: true } };
+    });
+  }, []);
+
+  const tidyDesk = useCallback(() => {
+    const visible = orderedIds(openProps.filter((k) => !rects[k]?.minimized));
+    if (visible.length === 0) return;
+    setRects((prev) => ({ ...prev, ...arrangeDeskRects(visible) }));
+  }, [openProps, rects]);
+
   const enterGuidedStep = useCallback(
     (idx: number, shouldSpeak = false) => {
       const step = GUIDED_STEPS[idx];
@@ -137,7 +230,7 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
       setNudge(null);
       setCaption(step.prompt);
       setEmotion(step.tone);
-      setOpenProps(step.props);
+      setDeskPropsAndLayout(step.props);
       setAnnotation(step.annotation ?? null);
       if (step.codeStarter !== undefined) {
         setCodeSeed(step.codeStarter);
@@ -146,7 +239,7 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
       }
       if (shouldSpeak) speakWithTone(step.prompt, step.tone);
     },
-    [speakWithTone],
+    [setDeskPropsAndLayout, speakWithTone],
   );
 
   const switchSubMode = (next: DemoSubMode) => {
@@ -159,7 +252,7 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
       setCompletedSteps([]);
       enterGuidedStep(0, false);
     } else {
-      setOpenProps(["diagram", "code_lab"]);
+      setDeskPropsAndLayout(["diagram", "code_lab"]);
       setCodeSeed(DEMO_INITIAL_CODE);
       setCode(DEMO_INITIAL_CODE);
       setNotes(DEMO_INITIAL_NOTES);
@@ -169,22 +262,6 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
       setEmotion(DEMO_OPENING.tone);
       setQuietMode(false);
     }
-  };
-
-  const bringPropOpen = useCallback((kind: DeskToolKind) => {
-    setOpenProps((prev) => {
-      if (prev.includes(kind)) return prev;
-      const next = [...prev, kind];
-      return next.length > 2 ? next.slice(next.length - 2) : next;
-    });
-  }, []);
-
-  const toggleProp = (kind: DeskToolKind) => {
-    setOpenProps((prev) => {
-      if (prev.includes(kind)) return prev.filter((k) => k !== kind);
-      const next = [...prev, kind];
-      return next.length > 2 ? next.slice(next.length - 2) : next;
-    });
   };
 
   const triggerFreeProactiveCheck = useCallback(
@@ -355,11 +432,11 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
       setCompletedSteps([]);
       enterGuidedStep(0, false);
     } else {
+      setDeskPropsAndLayout(["diagram", "code_lab"]);
       setCodeSeed(DEMO_INITIAL_CODE);
       setCode(DEMO_INITIAL_CODE);
       setNotes(DEMO_INITIAL_NOTES);
       setResetTick((n) => n + 1);
-      setOpenProps(["diagram", "code_lab"]);
       setAnnotation(null);
       setNudge(null);
       setQuietMode(false);
@@ -380,27 +457,14 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
   const activeCodeTask =
     subMode === "guided"
       ? activeStep.codeTask
-      : "试试删几下或停笔 4 秒，看小灵怎么在左边轻声提醒并圈行。";
+      : "按顶部可自由拖动、右下角调大小；删几下或停笔 4 秒会轻声提醒并圈行。";
 
   const contextLabel = useMemo(() => {
-    if (subMode === "guided") {
-      const names = openProps.map((k) =>
-        k === "code_lab"
-          ? "代码框"
-          : k === "scratchpad"
-            ? "草稿纸"
-            : k === "diagram"
-              ? "示意图"
-              : "参考原文",
-      );
-      return names.length > 0
-        ? `正看着：${names.join(" + ")}`
-        : "先聊通这一小步，再摊纸写代码";
-    }
-    const names = openProps.map((k) => {
+    const visible = openProps.filter((k) => !rects[k]?.minimized);
+    const names = visible.map((k) => {
       if (k === "code_lab") {
         const check = inspectDemoCode(code);
-        return check.annotation && !check.allGood
+        return subMode === "free" && check.annotation && !check.allGood
           ? `代码框（第 ${check.annotation.line} 行）`
           : "代码框";
       }
@@ -408,225 +472,145 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
       if (k === "diagram") return "示意图";
       return "参考原文";
     });
-    return names.length > 0 ? `正看着：${names.join(" · ")}` : "桌面暂空";
-  }, [code, openProps, subMode]);
+    return names.length > 0 ? `正看着：${names.join(" · ")}` : "先聊通思路，随时摊开材料";
+  }, [code, openProps, rects, subMode]);
 
   const meta = EMOTION_META[emotion];
-  // 在右侧书桌中：示意图始终排在上面（宽扁横条），代码/草稿/原文紧跟下面，视野最稳
-  const orderedProps = useMemo(() => {
-    const rank: Record<DeskToolKind, number> = {
-      diagram: 0,
-      reference: 1,
-      code_lab: 2,
-      scratchpad: 3,
-    };
-    return [...openProps].sort((a, b) => rank[a] - rank[b]);
-  }, [openProps]);
 
-  const renderChoices = (compactAlign: "center" | "left") => {
-    if (subMode !== "guided") return null;
-    const alignCls = compactAlign === "center" ? "justify-center" : "justify-start";
-
-    return (
-      <div className={`flex flex-wrap items-center gap-2 ${alignCls}`}>
-        {!stepUnderstood && !finishedAll && (
-          <>
-            {activeStep.quickChoices.map((ch) => (
-              <button
-                key={ch.label}
-                type="button"
-                disabled={thinking}
-                onClick={() => handleGuidedReply(ch.value)}
-                className="px-3.5 py-1.5 rounded-full bg-white hover:bg-[#f2f7fd] border border-[#dfd9cc] hover:border-[#1b6fc2] text-[12.5px] font-medium text-[#243446] shadow-[0_3px_10px_-6px_rgba(30,40,50,0.16)] transition-all active:scale-[0.98] disabled:opacity-50"
-              >
-                {ch.label}
-              </button>
-            ))}
-            <button
-              type="button"
-              disabled={thinking}
-              onClick={() => handleGuidedReply("我还是有点没懂，换个讲法")}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#fdf6ea] hover:bg-[#faecd3] border border-[#edd9b4] text-[12px] text-[#8a5e18] transition-colors"
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              有点绕，换个讲法
-            </button>
-          </>
-        )}
-
-        {stepUnderstood && !finishedAll && (
-          <>
-            <button
-              type="button"
-              onClick={() => enterGuidedStep(stepIdx + 1, true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] text-white text-[13px] font-medium shadow-[0_10px_22px_-10px_rgba(27,111,194,0.65)] transition-all active:scale-[0.98]"
-            >
-              这步明白了，继续
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => handleGuidedReply("等等，还是有点绕，再讲一遍")}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white border border-[#e3ddd0] hover:border-[#1b6fc2] text-[12px] text-[#6d6253]"
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              再讲一遍
-            </button>
-          </>
-        )}
-
-        {finishedAll && (
-          <div className={`flex flex-wrap items-center gap-2 ${alignCls}`}>
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#e6f8f0] text-[#0c714d] text-[12.5px] font-medium">
-              <CheckCircle2 className="w-4 h-4" />
-              5 步全推通啦
-            </span>
-            <button
-              type="button"
-              onClick={() => switchSubMode("free")}
-              className="px-3.5 py-1.5 rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] text-white text-[12.5px] font-medium"
-            >
-              去自由书桌练手
-            </button>
-            <button
-              type="button"
-              onClick={handleResetDemo}
-              className="px-3 py-1.5 rounded-full bg-white border border-[#e3ddd0] text-[12px] text-[#5e5548] hover:border-[#1b6fc2]"
-            >
-              重走一遍
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const renderInputBox = () => (
-    <div className="w-full space-y-1.5">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          handleSubmit(typedText);
-        }}
-        className="w-full flex items-center gap-1.5 rounded-full bg-white border border-[#e2dbd0] pl-4 pr-1.5 py-1.5 shadow-[0_8px_22px_-16px_rgba(24,36,50,0.22)] focus-within:ring-2 focus-within:ring-[#1b6fc2]/22"
-      >
-        <input
-          value={typedText}
-          onChange={(e) => setTypedText(e.target.value)}
-          placeholder={
-            subMode === "guided"
-              ? "用自己的话接一句，或喊“没懂”…"
-              : "直接问：这行对不对 / 先别管我…"
-          }
-          className="flex-1 min-w-0 bg-transparent text-[13.5px] focus:outline-none placeholder:text-[#988f80]"
-        />
-        <button
-          type="submit"
-          disabled={!typedText.trim() || thinking}
-          className="w-8 h-8 rounded-full bg-[#eef2f6] enabled:bg-[#1b6fc2] enabled:text-white text-[#9aa8b6] flex items-center justify-center shrink-0 transition-colors"
-        >
-          <ArrowUp className="w-4 h-4" />
-        </button>
-      </form>
-      <div className="flex items-center justify-between px-3 text-[11px] text-[#78808a]">
-        <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#26c48c] shrink-0" />
-          <span className="truncate">{contextLabel}</span>
-        </span>
-      </div>
-    </div>
-  );
-
-  const renderDock = () => (
-    <div className="flex flex-wrap items-center justify-center lg:justify-between gap-x-4 gap-y-1.5 px-1 pt-1 text-[12px] text-[#7a7060]">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {PROP_META.map(({ kind, label, icon: Icon }) => {
-          const active = openProps.includes(kind);
-          return (
-            <button
-              key={kind}
-              type="button"
-              onClick={() => toggleProp(kind)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-all border ${
-                active
-                  ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
-                  : "bg-transparent border-transparent hover:bg-[#efebe2] text-[#6d6252]"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              {label}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        {subMode === "free" ? (
-          <>
-            <button
-              type="button"
-              onClick={() => triggerFreeProactiveCheck(true)}
-              className="inline-flex items-center gap-1 text-[#b86f18] hover:underline font-medium"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              模拟卡壳提醒
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !quietMode;
-                setQuietMode(next);
-                if (next) {
-                  setNudge(null);
-                  setEmotion("warm");
-                  setCaption("切到安静陪写啦，你专心琢磨，需要再喊我。");
-                } else {
-                  setEmotion("chat");
-                  setCaption("回到主动提醒模式，卡住超过几秒我就轻声点你一下。");
-                }
-              }}
-              className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
-            >
-              {quietMode ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
-              {quietMode ? "安静陪写" : "主动提醒"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                bringPropOpen("code_lab");
-                setCodeSeed(DEMO_FIXED_CODE);
-                setCode(DEMO_FIXED_CODE);
-                const check = inspectDemoCode(DEMO_FIXED_CODE);
-                setAnnotation(check.annotation);
-                setNudge(null);
-                setEmotion("excited");
-                setCaption(check.hintText);
-                speakWithTone(check.hintText, "excited");
-              }}
-              className="hover:text-[#0b7a55]"
-            >
-              一键改对
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={() => handleGuidedReply("讲个笑话")}
-            className="hover:text-[#1b6fc2]"
-          >
-            讲个笑话歇口气
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={handleResetDemo}
-          className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
-        >
-          <RotateCcw className="w-3 h-3" />
-          重置
-        </button>
-      </div>
-    </div>
+  const deskItems: DeskWindowItem[] = useMemo(
+    () =>
+      openProps.map((kind) => {
+        const pm = PROP_META.find((p) => p.kind === kind)!;
+        const Icon = pm.icon;
+        if (kind === "diagram") {
+          return {
+            id: kind,
+            label: subMode === "guided" ? "随推导长出来的流程图" : "重试流程示意图",
+            icon: <Icon className="w-3.5 h-3.5 shrink-0" />,
+            tone: pm.tone,
+            minW: pm.minW,
+            minH: pm.minH,
+            content: (
+              <InlineMermaidBlock
+                key={`${kind}_${subMode}_${stepIdx}`}
+                mermaidCode={activeDiagram}
+                caption={activeDiagramCaption}
+                compact
+                streaming={thinking}
+                onAskDiagram={() => {
+                  setEmotion("calm");
+                  const msg =
+                    subMode === "guided"
+                      ? activeStep.reexplain.text
+                      : "先试一次，拿到结果就回家；没拿到就看还有没有机会，全用完才返回 None。";
+                  setCaption(msg);
+                  speakWithTone(msg, "calm");
+                }}
+              />
+            ),
+          };
+        }
+        if (kind === "code_lab") {
+          return {
+            id: kind,
+            label:
+              subMode === "guided"
+                ? `第 ${stepIdx + 1} 步 · ${activeStep.shortTitle}`
+                : "试着补完重试函数",
+            icon: <Icon className="w-3.5 h-3.5 shrink-0" />,
+            tone: pm.tone,
+            minW: pm.minW,
+            minH: pm.minH,
+            content: (
+              <CodeEditorBlock
+                key={`${kind}_${resetTick}`}
+                initialCode={codeSeed}
+                language="python"
+                task={activeCodeTask}
+                fillHeight
+                streaming={thinking}
+                annotation={annotation}
+                onCodeChange={(next) => {
+                  setCode(next);
+                  if (subMode === "free") {
+                    const check = inspectDemoCode(next);
+                    if (check.allGood && annotation?.severity !== "good") {
+                      setAnnotation(check.annotation);
+                      setNudge(null);
+                      setEmotion("excited");
+                      setCaption(check.hintText);
+                    }
+                  }
+                }}
+                onActivity={handleEditorActivity}
+                onSubmitCode={(c) => {
+                  if (subMode === "guided") handleGuidedReply("我写好了，你看看", c);
+                  else sendFreeText(`帮我看下这段代码：\n${c}`);
+                }}
+              />
+            ),
+          };
+        }
+        if (kind === "scratchpad") {
+          return {
+            id: kind,
+            label: "随手草稿纸",
+            icon: <Icon className="w-3.5 h-3.5 shrink-0" />,
+            tone: pm.tone,
+            minW: pm.minW,
+            minH: pm.minH,
+            content: (
+              <InlineScratchBlock
+                key={`${kind}_${resetTick}`}
+                prompt="写步骤或切到「画草图」画箭头，写完直接左边问小灵。"
+                starterNotes={notes}
+                streaming={thinking}
+                onNotesChange={setNotes}
+                onSubmit={(text) => handleSubmit(`我刚在草稿纸上写了：${text}`)}
+              />
+            ),
+          };
+        }
+        return {
+          id: kind,
+          label: "learn.md（演示节选）",
+          icon: <Icon className="w-3.5 h-3.5 shrink-0" />,
+          tone: pm.tone,
+          minW: pm.minW,
+          minH: pm.minH,
+          content: (
+            <InlineRefBlock
+              materialId={0}
+              filename="learn.md（演示节选）"
+              heading="工具执行与重试"
+              excerpt={DEMO_REF_EXCERPT}
+              highlightNote="重点：return None 的缩进决定了是不是“试完才放弃”。"
+              staticContent={DEMO_REF_FULL}
+              onAskQuote={(quote) => handleSubmit(`这句什么意思：“${quote}”`)}
+            />
+          ),
+        };
+      }),
+    [
+      activeCodeTask,
+      activeDiagram,
+      activeDiagramCaption,
+      activeStep.reexplain.text,
+      activeStep.shortTitle,
+      annotation,
+      codeSeed,
+      handleEditorActivity,
+      handleGuidedReply,
+      handleSubmit,
+      notes,
+      openProps,
+      resetTick,
+      sendFreeText,
+      speakWithTone,
+      stepIdx,
+      subMode,
+      thinking,
+    ],
   );
 
   return (
@@ -637,7 +621,7 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
       }}
     >
       {/* 精简一行副顶栏：模式切换 + 轻进度点 */}
-      <div className="w-full max-w-[1240px] mx-auto px-5 md:px-8 pt-2 pb-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="w-full max-w-[1320px] mx-auto px-5 md:px-7 pt-2 pb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-full bg-[#efeae0] p-0.5 text-[12px]">
           <button
             type="button"
@@ -696,17 +680,17 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
           </div>
         ) : (
           <span className="text-[11.5px] text-[#837766]">
-            演示假数据 · 改代码停笔或连删会轻声提醒
+            抓标题拖动 · 右下角缩放 · 点“—”缩回桌边托盘
           </span>
         )}
 
         <span className="hidden sm:inline-block w-[88px]" aria-hidden />
       </div>
 
-      {/* 始终固定「左小灵贴身陪讲 · 右宽敞书桌」，从第 1 秒起零跳变 */}
-      <div className="flex-1 w-full max-w-[1240px] mx-auto px-5 md:px-8 pt-2 pb-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
-        {/* 左侧：小灵就在你手边说话、眼神偶尔往桌面瞟 */}
-        <aside className="w-full lg:w-[356px] shrink-0 lg:sticky lg:top-[72px] flex flex-col gap-4 lg:pt-2">
+      {/* 始终固定「左小灵贴身陪讲 · 右自由拖动书桌」 */}
+      <div className="flex-1 w-full max-w-[1320px] mx-auto px-5 md:px-7 pt-1 pb-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-7">
+        {/* 左侧：小灵就在你手边说话 */}
+        <aside className="w-full lg:w-[344px] shrink-0 lg:sticky lg:top-[70px] flex flex-col gap-4 lg:pt-2">
           <div className="flex items-center justify-between gap-3 px-1">
             <div className="flex items-center gap-3 min-w-0">
               <CompanionOrb
@@ -750,7 +734,6 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
             </button>
           </div>
 
-          {/* AI 说话主卡片：就在眼神平齐的位置，贴着情绪色边条 */}
           <div className="rounded-3xl bg-white/95 backdrop-blur-sm border border-[#e9e2d5] shadow-[0_14px_38px_-24px_rgba(24,36,52,0.22)] overflow-hidden">
             <div
               className="px-5 py-4 text-[15.5px] leading-[1.78] font-medium text-[#1c2a3a] whitespace-pre-line break-words transition-colors duration-500"
@@ -793,128 +776,260 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
             )}
           </div>
 
-          {renderChoices("left")}
-          {renderInputBox()}
+          {subMode === "guided" && (
+            <div className="flex flex-wrap items-center gap-2">
+              {!stepUnderstood && !finishedAll && (
+                <>
+                  {activeStep.quickChoices.map((ch) => (
+                    <button
+                      key={ch.label}
+                      type="button"
+                      disabled={thinking}
+                      onClick={() => handleGuidedReply(ch.value)}
+                      className="px-3.5 py-1.5 rounded-full bg-white hover:bg-[#f2f7fd] border border-[#dfd9cc] hover:border-[#1b6fc2] text-[12.5px] font-medium text-[#243446] shadow-[0_3px_10px_-6px_rgba(30,40,50,0.16)] transition-all active:scale-[0.98] disabled:opacity-50"
+                    >
+                      {ch.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={thinking}
+                    onClick={() => handleGuidedReply("我还是有点没懂，换个讲法")}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#fdf6ea] hover:bg-[#faecd3] border border-[#edd9b4] text-[12px] text-[#8a5e18] transition-colors"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    有点绕，换个讲法
+                  </button>
+                </>
+              )}
+
+              {stepUnderstood && !finishedAll && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => enterGuidedStep(stepIdx + 1, true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] text-white text-[13px] font-medium shadow-[0_10px_22px_-10px_rgba(27,111,194,0.65)] transition-all active:scale-[0.98]"
+                  >
+                    这步明白了，继续
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleGuidedReply("等等，还是有点绕，再讲一遍")}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white border border-[#e3ddd0] hover:border-[#1b6fc2] text-[12px] text-[#6d6253]"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    再讲一遍
+                  </button>
+                </>
+              )}
+
+              {finishedAll && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#e6f8f0] text-[#0c714d] text-[12.5px] font-medium">
+                    <CheckCircle2 className="w-4 h-4" />
+                    5 步全推通啦
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => switchSubMode("free")}
+                    className="px-3.5 py-1.5 rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] text-white text-[12.5px] font-medium"
+                  >
+                    去自由书桌练手
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetDemo}
+                    className="px-3 py-1.5 rounded-full bg-white border border-[#e3ddd0] text-[12px] text-[#5e5548] hover:border-[#1b6fc2]"
+                  >
+                    重走一遍
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="w-full space-y-1.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSubmit(typedText);
+              }}
+              className="w-full flex items-center gap-1.5 rounded-full bg-white border border-[#e2dbd0] pl-4 pr-1.5 py-1.5 shadow-[0_8px_22px_-16px_rgba(24,36,50,0.22)] focus-within:ring-2 focus-within:ring-[#1b6fc2]/22"
+            >
+              <input
+                value={typedText}
+                onChange={(e) => setTypedText(e.target.value)}
+                placeholder={
+                  subMode === "guided"
+                    ? "用自己的话接一句，或喊“没懂”…"
+                    : "直接问：这行对不对 / 先别管我…"
+                }
+                className="flex-1 min-w-0 bg-transparent text-[13.5px] focus:outline-none placeholder:text-[#988f80]"
+              />
+              <button
+                type="submit"
+                disabled={!typedText.trim() || thinking}
+                className="w-8 h-8 rounded-full bg-[#eef2f6] enabled:bg-[#1b6fc2] enabled:text-white text-[#9aa8b6] flex items-center justify-center shrink-0 transition-colors"
+              >
+                <ArrowUp className="w-4 h-4" />
+              </button>
+            </form>
+            <div className="flex items-center px-3 text-[11px] text-[#78808a]">
+              <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#26c48c] shrink-0" />
+                <span className="truncate">{contextLabel}</span>
+              </span>
+            </div>
+          </div>
         </aside>
 
-        {/* 右侧：宽敞书桌，空着时是温润的待摊桌面，有内容时顺势长出图/代码/草稿 */}
-        <section className="flex-1 min-w-0 w-full space-y-3.5">
-          {orderedProps.length === 0 ? (
-            <div className="rounded-3xl border border-dashed border-[#dfd7c8] bg-white/50 min-h-[280px] p-8 flex flex-col items-center justify-center text-center gap-4">
-              <div className="space-y-1.5 max-w-[360px]">
-                <p className="text-[14.5px] font-medium text-[#3b3429]">书桌先给你留着</p>
-                <p className="text-[12.5px] leading-relaxed text-[#827868]">
-                  先和左边的小灵聊通这一小步，说到哪儿这里会自动长出流程图、代码框或草稿纸；你也可以随时点下面提前摊开。
-                </p>
+        {/* 右侧：四种材料均可自由拖动、缩放、层叠、最小化收起到托盘 */}
+        <section className="flex-1 min-w-0 w-full space-y-3">
+          <DeskBoard
+            items={deskItems}
+            rects={rects}
+            onChangeRects={setRects}
+            onCloseItem={(id) => closeProp(id as DeskToolKind)}
+            onMinimizeItem={(id) => minimizeProp(id as DeskToolKind)}
+            emptyState={
+              <div className="w-full rounded-3xl border border-dashed border-[#dfd7c8] bg-white/50 min-h-[340px] p-8 flex flex-col items-center justify-center text-center gap-4">
+                <div className="space-y-1.5 max-w-[380px]">
+                  <p className="text-[14.5px] font-medium text-[#3b3429]">自由书桌先给你留着</p>
+                  <p className="text-[12.5px] leading-relaxed text-[#827868]">
+                    先和左边的小灵聊通这一小步，或者点下方把四种材料同时摊开，按顶部随意拖动、右下角调大小、点“—”缩小停靠。
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {PROP_META.map(({ kind, label, icon: Icon }) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => toggleProp(kind)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-[#f2f7fd] border border-[#e3ddd0] hover:border-[#1b6fc2] text-[12.5px] text-[#3a4654] transition-colors"
+                    >
+                      <Icon className="w-3.5 h-3.5 text-[#1b6fc2]" />
+                      摊开{label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {PROP_META.map(({ kind, label, icon: Icon }) => (
+            }
+          />
+
+          {/* 桌边托盘：4 种材料状态一目了然（已展开 / 已缩小 / 未打开） + 一键整理 */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 text-[12px] text-[#7a7060]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {PROP_META.map(({ kind, label, icon: Icon }) => {
+                const isOpen = openProps.includes(kind);
+                const isMin = isOpen && Boolean(rects[kind]?.minimized);
+                return (
                   <button
                     key={kind}
                     type="button"
                     onClick={() => toggleProp(kind)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-[#f2f7fd] border border-[#e3ddd0] hover:border-[#1b6fc2] text-[12.5px] text-[#3a4654] transition-colors"
+                    title={
+                      isMin ? "点击恢复展开" : isOpen ? "点击缩小到托盘" : "点击摊开到书桌"
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-all border ${
+                      isOpen && !isMin
+                        ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
+                        : isMin
+                          ? "bg-[#fff6e3] border-[#eed7a9] text-[#8c6018]"
+                          : "bg-white/70 border-[#e5dfd3] hover:border-[#1b6fc2]/50 text-[#5d5446]"
+                    }`}
                   >
-                    <Icon className="w-3.5 h-3.5 text-[#1b6fc2]" />
-                    摊开{label}
+                    <Icon className="w-3.5 h-3.5" />
+                    {label}
+                    {isMin && <span className="text-[10px] opacity-85">已缩小</span>}
                   </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            orderedProps.map((kind) => {
-              if (kind === "diagram") {
-                return (
-                  <div key={`${kind}_${subMode}_${stepIdx}`} className="[&>*]:my-0">
-                    <InlineMermaidBlock
-                      title={subMode === "guided" ? "随推导长出来的流程图" : "重试流程示意图"}
-                      mermaidCode={activeDiagram}
-                      caption={activeDiagramCaption}
-                      compact
-                      streaming={thinking}
-                      onAskDiagram={() => {
-                        setEmotion("calm");
-                        const msg =
-                          subMode === "guided"
-                            ? activeStep.reexplain.text
-                            : "先试一次，拿到结果就回家；没拿到就看还有没有机会，全用完才返回 None。";
-                        setCaption(msg);
-                        speakWithTone(msg, "calm");
-                      }}
-                      onDismiss={() => toggleProp("diagram")}
-                    />
-                  </div>
                 );
-              }
-              if (kind === "code_lab") {
-                return (
-                  <div key={`${kind}_${resetTick}`} className="[&>*]:my-0">
-                    <CodeEditorBlock
-                      initialCode={codeSeed}
-                      language="python"
-                      title={
-                        subMode === "guided"
-                          ? `第 ${stepIdx + 1} 步 · ${activeStep.shortTitle}`
-                          : "试着补完重试函数"
-                      }
-                      task={activeCodeTask}
-                      streaming={thinking}
-                      annotation={annotation}
-                      onCodeChange={(next) => {
-                        setCode(next);
-                        if (subMode === "free") {
-                          const check = inspectDemoCode(next);
-                          if (check.allGood && annotation?.severity !== "good") {
-                            setAnnotation(check.annotation);
-                            setNudge(null);
-                            setEmotion("excited");
-                            setCaption(check.hintText);
-                          }
-                        }
-                      }}
-                      onActivity={handleEditorActivity}
-                      onSubmitCode={(c) => {
-                        if (subMode === "guided") handleGuidedReply("我写好了，你看看", c);
-                        else sendFreeText(`帮我看下这段代码：\n${c}`);
-                      }}
-                      onDismiss={() => toggleProp("code_lab")}
-                    />
-                  </div>
-                );
-              }
-              if (kind === "scratchpad") {
-                return (
-                  <div key={`${kind}_${resetTick}`} className="[&>*]:my-0">
-                    <InlineScratchBlock
-                      title="随手草稿纸"
-                      prompt="写步骤或切到「画草图」画箭头，写完直接左边问小灵也行。"
-                      starterNotes={notes}
-                      streaming={thinking}
-                      onNotesChange={setNotes}
-                      onSubmit={(text) => handleSubmit(`我刚在草稿纸上写了：${text}`)}
-                      onDismiss={() => toggleProp("scratchpad")}
-                    />
-                  </div>
-                );
-              }
-              return (
-                <div key={kind} className="[&>*]:my-0">
-                  <InlineRefBlock
-                    materialId={0}
-                    filename="learn.md（演示节选）"
-                    heading="工具执行与重试"
-                    excerpt={DEMO_REF_EXCERPT}
-                    highlightNote="重点：return None 的缩进决定了是不是“试完才放弃”。"
-                    staticContent={DEMO_REF_FULL}
-                    onAskQuote={(quote) => handleSubmit(`这句什么意思：“${quote}”`)}
-                    onDismiss={() => toggleProp("reference")}
-                  />
-                </div>
-              );
-            })
-          )}
+              })}
 
-          {renderDock()}
+              {openProps.some((k) => !rects[k]?.minimized) && (
+                <button
+                  type="button"
+                  onClick={tidyDesk}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full hover:bg-[#efebe2] text-[#6d6252]"
+                  title="把当前展开的材料自动排成整齐不重叠的布局"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  一键整理
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {subMode === "free" ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => triggerFreeProactiveCheck(true)}
+                    className="inline-flex items-center gap-1 text-[#b86f18] hover:underline font-medium"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    模拟卡壳提醒
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !quietMode;
+                      setQuietMode(next);
+                      if (next) {
+                        setNudge(null);
+                        setEmotion("warm");
+                        setCaption("切到安静陪写啦，你专心琢磨，需要再喊我。");
+                      } else {
+                        setEmotion("chat");
+                        setCaption("回到主动提醒模式，卡住超过几秒我就轻声点你一下。");
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
+                  >
+                    {quietMode ? (
+                      <BellOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Bell className="w-3.5 h-3.5" />
+                    )}
+                    {quietMode ? "安静陪写" : "主动提醒"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      bringPropOpen("code_lab");
+                      setCodeSeed(DEMO_FIXED_CODE);
+                      setCode(DEMO_FIXED_CODE);
+                      const check = inspectDemoCode(DEMO_FIXED_CODE);
+                      setAnnotation(check.annotation);
+                      setNudge(null);
+                      setEmotion("excited");
+                      setCaption(check.hintText);
+                      speakWithTone(check.hintText, "excited");
+                    }}
+                    className="hover:text-[#0b7a55]"
+                  >
+                    一键改对
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleGuidedReply("讲个笑话")}
+                  className="hover:text-[#1b6fc2]"
+                >
+                  讲个笑话歇口气
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleResetDemo}
+                className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
+              >
+                <RotateCcw className="w-3 h-3" />
+                重置
+              </button>
+            </div>
+          </div>
         </section>
       </div>
     </main>

@@ -3,7 +3,9 @@ import {
   ArrowUp,
   Code2,
   FileText,
+  GitBranch,
   History,
+  LayoutGrid,
   Library,
   Mic,
   MicOff,
@@ -19,6 +21,12 @@ import {
 import { BookShelfDrawer } from "./components/BookShelfDrawer";
 import { CompanionOrb, EMOTION_META, renderInlineCaption, type OrbMood } from "./components/CompanionOrb";
 import { DemoStage } from "./components/DemoStage";
+import {
+  DeskBoard,
+  arrangeDeskRects,
+  type DeskRect,
+  type DeskWindowItem,
+} from "./components/DeskBoard";
 import {
   InlineCodeBlock,
   InlineMermaidBlock,
@@ -52,10 +60,17 @@ import type {
   ChatTurn,
   DeskActionPayload,
   DeskSession,
+  DeskToolKind,
   Student,
   ToolTraceItem,
   UploadedMaterial,
 } from "./types/desk";
+
+const DESK_ORDER: DeskToolKind[] = ["diagram", "code_lab", "scratchpad", "reference"];
+
+function orderKinds(kinds: DeskToolKind[]): DeskToolKind[] {
+  return [...kinds].sort((a, b) => DESK_ORDER.indexOf(a) - DESK_ORDER.indexOf(b));
+}
 
 const SESSION_STORAGE_KEY = "jazzy_hunch_voice_stage_v2";
 const VOICE_STORAGE_KEY = "jazzy_hunch_doubao_voice_v1";
@@ -216,7 +231,83 @@ export default function App() {
     if (typeof window === "undefined") return false;
     return new URLSearchParams(window.location.search).get("demo") === "1";
   });
-  const [activeProp, setActiveProp] = useState<DeskActionPayload | null>(null);
+  const [openProps, setOpenProps] = useState<Partial<Record<DeskToolKind, DeskActionPayload>>>({});
+  const [deskRects, setDeskRects] = useState<Record<string, DeskRect>>({});
+  const openPropsRef = useRef(openProps);
+  openPropsRef.current = openProps;
+
+  const openPropPanel = useCallback((payload: DeskActionPayload) => {
+    const kind = payload.desk_action;
+    const prev = openPropsRef.current;
+    const exists = Boolean(prev[kind]);
+    const next = { ...prev, [kind]: payload };
+    openPropsRef.current = next;
+    const ids = orderKinds(Object.keys(next) as DeskToolKind[]);
+    setOpenProps(next);
+    setDeskRects((prevRects) => {
+      if (exists && prevRects[kind]) {
+        const maxZ = Math.max(1, ...Object.values(prevRects).map((r) => r.z));
+        return {
+          ...prevRects,
+          [kind]: { ...prevRects[kind], minimized: false, z: maxZ + 1 },
+        };
+      }
+      return arrangeDeskRects(ids);
+    });
+  }, []);
+
+  const clearDeskProps = useCallback(() => {
+    setOpenProps({});
+    setDeskRects({});
+  }, []);
+
+  const closePropPanel = useCallback((kind: DeskToolKind) => {
+    setOpenProps((prev) => {
+      const copy = { ...prev };
+      delete copy[kind];
+      return copy;
+    });
+    setDeskRects((prev) => {
+      const copy = { ...prev };
+      delete copy[kind];
+      return copy;
+    });
+  }, []);
+
+  const minimizePropPanel = useCallback((kind: DeskToolKind) => {
+    setDeskRects((prev) => {
+      const cur = prev[kind];
+      if (!cur) return prev;
+      return { ...prev, [kind]: { ...cur, minimized: true } };
+    });
+  }, []);
+
+  const togglePropPanel = useCallback(
+    (kind: DeskToolKind, fallbackPayload: DeskActionPayload) => {
+      if (openProps[kind]) {
+        setDeskRects((prev) => {
+          const cur = prev[kind];
+          if (!cur) return prev;
+          const maxZ = Math.max(1, ...Object.values(prev).map((r) => r.z));
+          return {
+            ...prev,
+            [kind]: { ...cur, minimized: !cur.minimized, z: cur.minimized ? maxZ + 1 : cur.z },
+          };
+        });
+      } else {
+        openPropPanel(fallbackPayload);
+      }
+    },
+    [openPropPanel, openProps],
+  );
+
+  const tidyDeskPanels = useCallback(() => {
+    const visible = orderKinds(
+      (Object.keys(openProps) as DeskToolKind[]).filter((k) => !deskRects[k]?.minimized),
+    );
+    if (visible.length === 0) return;
+    setDeskRects((prev) => ({ ...prev, ...arrangeDeskRects(visible) }));
+  }, [deskRects, openProps]);
 
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => loadVoiceSettings());
   const [voices, setVoices] = useState<VoiceOption[]>([]);
@@ -447,7 +538,7 @@ export default function App() {
               }));
             } else if (ev.type === "desk_action") {
               gotExplicitDeskAction = true;
-              setActiveProp(ev.payload);
+              openPropPanel(ev.payload);
               updateSession(targetId, (s) => ({
                 ...s,
                 messages: s.messages.map((m) =>
@@ -461,7 +552,7 @@ export default function App() {
               speakerRef.current?.pushDelta(ev.content);
               if (!gotExplicitDeskAction) {
                 const autoProp = extractPropFromMarkdown(accText);
-                if (autoProp) setActiveProp(autoProp);
+                if (autoProp) openPropPanel(autoProp);
               }
               updateSession(targetId, (s) => ({
                 ...s,
@@ -483,7 +574,7 @@ export default function App() {
               speakerRef.current?.flush();
               if (!gotExplicitDeskAction) {
                 const autoProp = extractPropFromMarkdown(accText);
-                if (autoProp) setActiveProp(autoProp);
+                if (autoProp) openPropPanel(autoProp);
               }
               updateSession(targetId, (s) => ({
                 ...s,
@@ -574,7 +665,7 @@ export default function App() {
     const fresh = createEmptySession(`陪学：${m.filename}`, [m.material_id]);
     setSessions((prev) => [fresh, ...prev]);
     setActiveSessionId(fresh.id);
-    setActiveProp(null);
+    clearDeskProps();
     setShelfOpen(false);
     void speakAndStream({
       session: fresh,
@@ -874,186 +965,248 @@ export default function App() {
             </form>
           </aside>
 
-          {/* 右侧：宽敞书桌 */}
-          <section className="flex-1 min-w-0 w-full space-y-3.5">
-            {activeProp ? (
-              <div className="[&>*]:my-0">
-                {activeProp.desk_action === "scratchpad" && (
-                  <InlineScratchBlock
-                    title={activeProp.title}
-                    prompt={activeProp.prompt}
-                    starterNotes={activeProp.starter_notes}
-                    streaming={streaming}
-                    onSubmit={handleSubmitScratchpad}
-                    onDismiss={() => setActiveProp(null)}
-                  />
-                )}
-                {activeProp.desk_action === "code_lab" && (
-                  <InlineCodeBlock
-                    initialCode={activeProp.starter_code}
-                    language={activeProp.language}
-                    title={activeProp.title}
-                    task={activeProp.task}
-                    streaming={streaming}
-                    onSubmitCode={handleSubmitInlineCode}
-                    onDismiss={() => setActiveProp(null)}
-                  />
-                )}
-                {activeProp.desk_action === "diagram" && (
-                  <InlineMermaidBlock
-                    title={activeProp.title}
-                    mermaidCode={activeProp.mermaid_code}
-                    caption={activeProp.caption}
-                    compact
-                    streaming={streaming}
-                    onAskDiagram={handleAskDiagram}
-                    onDismiss={() => setActiveProp(null)}
-                  />
-                )}
-                {activeProp.desk_action === "reference" && (
-                  <InlineRefBlock
-                    materialId={activeProp.material_id}
-                    filename={activeProp.filename}
-                    heading={activeProp.heading}
-                    excerpt={activeProp.excerpt}
-                    highlightNote={activeProp.highlight_note}
-                    onAskQuote={handleAskQuote}
-                    onDismiss={() => setActiveProp(null)}
-                  />
-                )}
-              </div>
-            ) : (
-              <div className="rounded-3xl border border-dashed border-[#dfd7c8] bg-white/50 min-h-[300px] p-8 flex flex-col items-center justify-center text-center gap-4">
-                <div className="space-y-1.5 max-w-[360px]">
-                  <p className="text-[14.5px] font-medium text-[#3b3429]">
-                    {isEmpty ? "书桌已经铺好啦" : "桌面上暂时空着"}
-                  </p>
-                  <p className="text-[12.5px] leading-relaxed text-[#827868]">
-                    {isEmpty
-                      ? "递份资料开聊，或者直接摊开代码框、草稿纸，聊到哪儿这里就跟着展开。"
-                      : "继续跟左边的小灵聊，或者随时点下面掀开代码框、草稿纸。"}
-                  </p>
-                </div>
-                {isEmpty && (
+          {/* 右侧：四种材料均可自由拖动、缩放、最小化停靠 */}
+          <section className="flex-1 min-w-0 w-full space-y-3">
+            <DeskBoard
+              items={orderKinds(Object.keys(openProps) as DeskToolKind[]).map((kind): DeskWindowItem => {
+                const prop = openProps[kind]!;
+                if (prop.desk_action === "scratchpad") {
+                  return {
+                    id: kind,
+                    label: prop.title || "随手草稿纸",
+                    icon: <PenTool className="w-3.5 h-3.5 shrink-0" />,
+                    tone: "warm",
+                    minW: 260,
+                    minH: 200,
+                    content: (
+                      <InlineScratchBlock
+                        prompt={prop.prompt}
+                        starterNotes={prop.starter_notes}
+                        streaming={streaming}
+                        onSubmit={handleSubmitScratchpad}
+                      />
+                    ),
+                  };
+                }
+                if (prop.desk_action === "code_lab") {
+                  return {
+                    id: kind,
+                    label: prop.title || "练习写代码",
+                    icon: <Code2 className="w-3.5 h-3.5 shrink-0" />,
+                    tone: "dark",
+                    minW: 320,
+                    minH: 230,
+                    content: (
+                      <InlineCodeBlock
+                        initialCode={prop.starter_code}
+                        language={prop.language}
+                        task={prop.task}
+                        fillHeight
+                        streaming={streaming}
+                        onSubmitCode={handleSubmitInlineCode}
+                      />
+                    ),
+                  };
+                }
+                if (prop.desk_action === "diagram") {
+                  return {
+                    id: kind,
+                    label: prop.title || "随手画的示意图",
+                    icon: <GitBranch className="w-3.5 h-3.5 shrink-0" />,
+                    tone: "light",
+                    minW: 280,
+                    minH: 170,
+                    content: (
+                      <InlineMermaidBlock
+                        mermaidCode={prop.mermaid_code}
+                        caption={prop.caption}
+                        compact
+                        streaming={streaming}
+                        onAskDiagram={handleAskDiagram}
+                      />
+                    ),
+                  };
+                }
+                return {
+                  id: kind,
+                  label: prop.filename ? `《${prop.filename}》` : `资料 #${prop.material_id}`,
+                  icon: <FileText className="w-3.5 h-3.5 shrink-0" />,
+                  tone: "blue",
+                  minW: 260,
+                  minH: 180,
+                  content: (
+                    <InlineRefBlock
+                      materialId={prop.material_id}
+                      filename={prop.filename}
+                      heading={prop.heading}
+                      excerpt={prop.excerpt}
+                      highlightNote={prop.highlight_note}
+                      onAskQuote={handleAskQuote}
+                    />
+                  ),
+                };
+              })}
+              rects={deskRects}
+              onChangeRects={setDeskRects}
+              onCloseItem={(id) => closePropPanel(id as DeskToolKind)}
+              onMinimizeItem={(id) => minimizePropPanel(id as DeskToolKind)}
+              emptyState={
+                <div className="w-full rounded-3xl border border-dashed border-[#dfd7c8] bg-white/50 min-h-[340px] p-8 flex flex-col items-center justify-center text-center gap-4">
+                  <div className="space-y-1.5 max-w-[380px]">
+                    <p className="text-[14.5px] font-medium text-[#3b3429]">
+                      {isEmpty ? "书桌已经铺好啦" : "桌面上暂时空着"}
+                    </p>
+                    <p className="text-[12.5px] leading-relaxed text-[#827868]">
+                      {isEmpty
+                        ? "递份资料开聊，或者把代码框、草稿纸、示意图摊在桌上随意拖动、缩放和停靠。"
+                        : "继续跟左边的小灵聊，或者随时点下面把材料掀回桌面。"}
+                    </p>
+                  </div>
+                  {isEmpty && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={uploading}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#1b6fc2] font-medium"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        {uploading ? "上传中…" : "递份资料开聊"}
+                      </button>
+                      {materials.slice(0, 3).map((m) => (
+                        <button
+                          key={m.material_id}
+                          type="button"
+                          onClick={() => startFromMaterial(m)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-[#1b6fc2]" />
+                          陪我聊《{m.filename}》
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={uploading}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#1b6fc2] font-medium"
+                      onClick={() =>
+                        openPropPanel({
+                          desk_action: "code_lab",
+                          title: "练习写代码",
+                          language: "python",
+                          task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
+                          starter_code: "",
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
                     >
-                      <Upload className="w-3.5 h-3.5" />
-                      {uploading ? "上传中…" : "递份资料开聊"}
+                      <Code2 className="w-3.5 h-3.5 text-[#1b6fc2]" />
+                      打开代码编辑器
                     </button>
-                    {materials.slice(0, 3).map((m) => (
-                      <button
-                        key={m.material_id}
-                        type="button"
-                        onClick={() => startFromMaterial(m)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-[#1b6fc2]" />
-                        陪我聊《{m.filename}》
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openPropPanel({
+                          desk_action: "scratchpad",
+                          title: "随手草稿纸",
+                          prompt: "写推导或切「画草图」涂画，弄完递给小灵看。",
+                          starter_notes: "",
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
+                    >
+                      <PenTool className="w-3.5 h-3.5 text-[#1b6fc2]" />
+                      要张草稿纸
+                    </button>
                   </div>
-                )}
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setActiveProp({
-                        desk_action: "code_lab",
+                </div>
+              }
+            />
+
+            {/* 书桌底部托盘：四种材料状态 + 一键整理 + 轻松交互 */}
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1 text-[12px] text-[#7a7060]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    {
+                      kind: "code_lab" as DeskToolKind,
+                      label: "代码框",
+                      icon: Code2,
+                      fallback: {
+                        desk_action: "code_lab" as const,
                         title: "练习写代码",
                         language: "python",
                         task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
                         starter_code: "",
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
-                  >
-                    <Code2 className="w-3.5 h-3.5 text-[#1b6fc2]" />
-                    打开代码编辑器
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setActiveProp({
-                        desk_action: "scratchpad",
+                      },
+                    },
+                    {
+                      kind: "scratchpad" as DeskToolKind,
+                      label: "草稿纸",
+                      icon: PenTool,
+                      fallback: {
+                        desk_action: "scratchpad" as const,
                         title: "随手草稿纸",
                         prompt: "写推导或切「画草图」涂画，弄完递给小灵看。",
                         starter_notes: "",
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
-                  >
-                    <PenTool className="w-3.5 h-3.5 text-[#1b6fc2]" />
-                    要张草稿纸
-                  </button>
-                </div>
-              </div>
-            )}
+                      },
+                    },
+                    {
+                      kind: "diagram" as DeskToolKind,
+                      label: "示意图",
+                      icon: GitBranch,
+                      fallback: {
+                        desk_action: "diagram" as const,
+                        title: "随手示意图",
+                        mermaid_code: "flowchart LR\n  A[\"想法\"] --> B[\"草稿\"] --> C[\"代码\"]",
+                        caption: "让小灵画图时会自动更新到这里。",
+                      },
+                    },
+                    {
+                      kind: "reference" as DeskToolKind,
+                      label: "参考原文",
+                      icon: FileText,
+                      fallback: {
+                        desk_action: "reference" as const,
+                        material_id: materials[0]?.material_id ?? 0,
+                        filename: materials[0]?.filename ?? "暂未上传资料",
+                        excerpt: materials.length === 0 ? "先在书架上传一份资料，就能摊在这里对着看。" : undefined,
+                      },
+                    },
+                  ]
+                ).map(({ kind, label, icon: Icon, fallback }) => {
+                  const isOpen = Boolean(openProps[kind]);
+                  const isMin = isOpen && Boolean(deskRects[kind]?.minimized);
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => togglePropPanel(kind, fallback)}
+                      title={isMin ? "点击恢复展开" : isOpen ? "点击缩小到托盘" : "点击摊开到书桌"}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-all border ${
+                        isOpen && !isMin
+                          ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
+                          : isMin
+                            ? "bg-[#fff6e3] border-[#eed7a9] text-[#8c6018]"
+                            : "bg-white/70 border-[#e5dfd3] hover:border-[#1b6fc2]/50 text-[#5d5446]"
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {label}
+                      {isMin && <span className="text-[10px] opacity-85">已缩小</span>}
+                    </button>
+                  );
+                })}
 
-            {/* 书桌底部安静工具条 */}
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1 pt-1 text-[12px] text-[#7a7060]">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setActiveProp({
-                      desk_action: "code_lab",
-                      title: "练习写代码",
-                      language: "python",
-                      task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
-                      starter_code: "",
-                    })
-                  }
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors border ${
-                    activeProp?.desk_action === "code_lab"
-                      ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
-                      : "border-transparent hover:bg-[#efebe2] text-[#6d6252]"
-                  }`}
-                >
-                  <Code2 className="w-3.5 h-3.5" />
-                  写代码
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setActiveProp({
-                      desk_action: "scratchpad",
-                      title: "随手草稿纸",
-                      prompt: "写推导或切「画草图」涂画，弄完递给小灵看。",
-                      starter_notes: "",
-                    })
-                  }
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors border ${
-                    activeProp?.desk_action === "scratchpad"
-                      ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
-                      : "border-transparent hover:bg-[#efebe2] text-[#6d6252]"
-                  }`}
-                >
-                  <PenTool className="w-3.5 h-3.5" />
-                  草稿纸
-                </button>
-                {materials.length > 0 && (
+                {(Object.keys(openProps) as DeskToolKind[]).some((k) => !deskRects[k]?.minimized) && (
                   <button
                     type="button"
-                    onClick={() =>
-                      setActiveProp({
-                        desk_action: "reference",
-                        material_id: materials[0].material_id,
-                        filename: materials[0].filename,
-                      })
-                    }
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors border ${
-                      activeProp?.desk_action === "reference"
-                        ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
-                        : "border-transparent hover:bg-[#efebe2] text-[#6d6252]"
-                    }`}
+                    onClick={tidyDeskPanels}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full hover:bg-[#efebe2] text-[#6d6252]"
+                    title="把展开的材料自动排成整齐不重叠的布局"
                   >
-                    <FileText className="w-3.5 h-3.5" />
-                    翻资料
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    一键整理
                   </button>
                 )}
               </div>
@@ -1152,14 +1305,14 @@ export default function App() {
         activeSessionId={activeSession.id}
         onSelectSession={(id) => {
           setActiveSessionId(id);
-          setActiveProp(null);
+          clearDeskProps();
           setShelfOpen(false);
         }}
         onNewSession={() => {
           const fresh = createEmptySession();
           setSessions((prev) => [fresh, ...prev]);
           setActiveSessionId(fresh.id);
-          setActiveProp(null);
+          clearDeskProps();
           setShelfOpen(false);
         }}
         onDeleteSession={(id) => {
@@ -1173,7 +1326,7 @@ export default function App() {
             if (id === activeSessionId) setActiveSessionId(rest[0].id);
             return rest;
           });
-          setActiveProp(null);
+          clearDeskProps();
         }}
         materials={materials}
         uploading={uploading}
@@ -1181,7 +1334,7 @@ export default function App() {
         onStartFromMaterial={startFromMaterial}
         onPinMaterial={(m) => {
           setShelfOpen(false);
-          setActiveProp({
+          openPropPanel({
             desk_action: "reference",
             material_id: m.material_id,
             filename: m.filename,

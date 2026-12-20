@@ -274,6 +274,7 @@ export interface CodeEditorBlockProps {
   title?: string;
   task?: string;
   streaming: boolean;
+  fillHeight?: boolean;
   annotation?: CodeAnnotation | null;
   onCodeChange?: (code: string) => void;
   onActivity?: (kind: "typing" | "delete" | "focus") => void;
@@ -287,6 +288,7 @@ export function CodeEditorBlock({
   title,
   task,
   streaming,
+  fillHeight = false,
   annotation = null,
   onCodeChange,
   onActivity,
@@ -457,7 +459,11 @@ export function CodeEditorBlock({
   };
 
   return (
-    <div className="my-4 rounded-2xl overflow-hidden border border-[#2a3b4f] bg-[#162230] shadow-[0_10px_28px_-14px_rgba(22,34,48,0.45)] text-left">
+    <div
+      className={`my-4 rounded-2xl overflow-hidden border border-[#2a3b4f] bg-[#162230] shadow-[0_10px_28px_-14px_rgba(22,34,48,0.45)] text-left ${
+        fillHeight ? "h-full flex flex-col" : ""
+      }`}
+    >
       <div className="px-4 py-2 bg-[#1d2d40] flex items-center justify-between gap-2 text-[11.5px] text-[#abc2d9]">
         <div className="flex items-center gap-2 min-w-0">
           <select
@@ -508,7 +514,10 @@ export function CodeEditorBlock({
         </div>
       )}
 
-      <div ref={hostRef} className="w-full" />
+      <div
+        ref={hostRef}
+        className={`w-full ${fillHeight ? "flex-1 min-h-0 cm-editor-fill" : ""}`}
+      />
 
       {activeCall && (
         <div className="px-4 py-1.5 bg-[#122030] border-t border-[#25374b] flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] font-mono">
