@@ -167,6 +167,17 @@ async function startLocalServer(options = {}) {
     const qIdx = rawUrl.indexOf("?");
     const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
 
+    if (pathname === "/__jazzy_health") {
+      const body = JSON.stringify({ ok: true, app: "jazzy-hunch-desktop", targetUrl });
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(body),
+        "Cache-Control": "no-store",
+      });
+      res.end(body);
+      return;
+    }
+
     if (isProxyPath(pathname)) {
       proxyRequest(req, res, targetUrl);
       return;
