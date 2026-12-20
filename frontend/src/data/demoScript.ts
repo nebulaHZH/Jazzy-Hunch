@@ -61,22 +61,22 @@ const DIAGRAM_STEP_3 = `flowchart LR
   B -- 否 --> D["继续下一次重试"]
   style C fill:#e6f8f0,stroke:#1c9c6d,stroke-width:2px`;
 
-const DIAGRAM_STEP_4 = `flowchart TD
-  A["for 循环：最多试 3 次"] --> B["调用一次 run_once"]
-  B --> C{"拿到结果了吗?"}
-  C -- 是 --> D["立刻 return result"]
-  C -- 否 --> E{"3 次都用完了吗?"}
-  E -- 还没完 --> A
-  E -- 全试完了 --> F["循环外：return None"]
+const DIAGRAM_STEP_4 = `flowchart LR
+  A["for 最多试 3 次"] --> B["run_once"]
+  B --> C{"成功?"}
+  C -- 是 --> D["return result"]
+  C -- 否 --> E{"用完了?"}
+  E -- 否 --> A
+  E -- 是 --> F["循环外 return None"]
   style F fill:#fff0eb,stroke:#d65b45,stroke-width:2px`;
 
-const DIAGRAM_STEP_5 = `flowchart TD
-  A["for 循环：最多试 3 次"] --> B["调用一次 run_once"]
-  B --> C{"拿到结果了吗?"}
-  C -- 是 --> D["立刻 return result"]
-  C -- 否 --> E{"3 次都用完了吗?"}
-  E -- 还没完 --> A
-  E -- 全试完了 --> F["循环外：return None"]
+const DIAGRAM_STEP_5 = `flowchart LR
+  A["for 最多试 3 次"] --> B["run_once"]
+  B --> C{"成功?"}
+  C -- 是 --> D["return result"]
+  C -- 否 --> E{"用完了?"}
+  E -- 否 --> A
+  E -- 是 --> F["循环外 return None"]
   style D fill:#e6f8f0,stroke:#1c9c6d,stroke-width:2px
   style F fill:#e6f8f0,stroke:#1c9c6d,stroke-width:2px`;
 

@@ -133,6 +133,7 @@ export function InlineMermaidBlock({
   mermaidCode,
   title,
   caption,
+  compact = false,
   streaming,
   onAskDiagram,
   onDismiss,
@@ -140,6 +141,7 @@ export function InlineMermaidBlock({
   mermaidCode: string;
   title?: string;
   caption?: string;
+  compact?: boolean;
   streaming: boolean;
   onAskDiagram: (code: string, title?: string) => void;
   onDismiss?: () => void;
@@ -171,7 +173,11 @@ export function InlineMermaidBlock({
   }, [mermaidCode, uid]);
 
   return (
-    <div className="my-4 rounded-2xl border border-[#dfe7f1] bg-white p-4 shadow-[0_8px_24px_-16px_rgba(20,38,58,0.18)] space-y-2.5">
+    <div
+      className={`my-4 rounded-2xl border border-[#e3ddd1] bg-white shadow-[0_10px_28px_-20px_rgba(24,38,56,0.22)] ${
+        compact ? "px-4 py-3 space-y-2" : "p-4 space-y-2.5"
+      }`}
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12.5px] font-semibold text-[#1d3044]">
           {title || "随手画的示意图"}
@@ -211,7 +217,9 @@ export function InlineMermaidBlock({
         </pre>
       ) : svg ? (
         <div
-          className="w-full overflow-x-auto flex justify-center py-1 [&_svg]:max-w-full [&_svg]:h-auto"
+          className={`w-full overflow-x-auto flex justify-center py-1 [&_svg]:max-w-full [&_svg]:h-auto ${
+            compact ? "[&_svg]:max-h-[168px]" : ""
+          }`}
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       ) : (
