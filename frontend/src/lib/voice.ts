@@ -392,6 +392,7 @@ interface SpeechRecognitionLike {
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
 }
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
@@ -421,12 +422,12 @@ export function getSpeechRecognitionStatus(): {
 
 export function createSpeechRecognizer(handlers: {
   onTranscript: (text: string, isFinal: boolean) => void;
-  onError: (message: string) => void;
+  onError: (message: string, code?: string) => void;
   onEnd: () => void;
 }): SpeechRecognitionLike | null {
   const status = getSpeechRecognitionStatus();
   if (!status.available) {
-    handlers.onError(status.reason ?? "无法开启语音识别");
+    handlers.onError(status.reason ?? "无法开启语音识别", "unavailable");
     return null;
   }
   const win = window as unknown as {
@@ -440,7 +441,10 @@ export function createSpeechRecognizer(handlers: {
   recog.lang = "zh-CN";
   recog.continuous = false;
   recog.interimResults = true;
+  let sentFinal = false;
+
   recog.onresult = (e) => {
+    if (sentFinal) return;
     let interim = "";
     let finalText = "";
     for (let i = 0; i < e.results.length; i += 1) {
@@ -449,17 +453,26 @@ export function createSpeechRecognizer(handlers: {
       if (res.isFinal) finalText += text;
       else interim += text;
     }
-    if (finalText.trim()) handlers.onTranscript(finalText.trim(), true);
-    else if (interim.trim()) handlers.onTranscript(interim.trim(), false);
+    if (finalText.trim()) {
+      sentFinal = true;
+      handlers.onTranscript(finalText.trim(), true);
+    } else if (interim.trim()) {
+      handlers.onTranscript(interim.trim(), false);
+    }
   };
   recog.onerror = (e) => {
+    if (e.error === "aborted") return;
     const msg =
-      e.error === "not-allowed"
+      e.error === "not-allowed" || e.error === "service-not-allowed"
         ? "麦克风权限被拒绝，请在浏览器地址栏允许后重试"
-        : e.error === "no-speech"
-          ? "没听到声音，再点一次试试吧"
-          : `语音识别中断：${e.error}`;
-    handlers.onError(msg);
+        : e.error === "audio-capture"
+          ? "未检测到可用麦克风，请检查系统输入设备"
+          : e.error === "network"
+            ? "浏览器语音识别服务连不上（Chrome 在国内易超时，可换 Edge 或后续接入豆包/百炼 ASR）"
+            : e.error === "no-speech"
+              ? "没听到声音，再点一次试试吧"
+              : `语音识别中断：${e.error}`;
+    handlers.onError(msg, e.error);
   };
   recog.onend = () => handlers.onEnd();
   return recog;

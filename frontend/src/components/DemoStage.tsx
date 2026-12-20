@@ -9,7 +9,11 @@ import {
   Code2,
   GitBranch,
   HelpCircle,
+  Mic,
+  MicOff,
   PenTool,
+  PhoneCall,
+  PhoneOff,
   RotateCcw,
   Sparkles,
   Volume2,
@@ -28,6 +32,7 @@ import {
   type LineAnnotation,
 } from "../data/demoScript";
 import { SentenceSpeaker, type VoiceSettings, type VoiceTone } from "../lib/voice";
+import { useVoiceConversation } from "../hooks/useVoiceConversation";
 import type { DeskToolKind } from "../types/desk";
 import { CodeEditorBlock } from "./CodeEditorBlock";
 import { CompanionOrb, EMOTION_META, renderInlineCaption, type OrbMood } from "./CompanionOrb";
@@ -107,6 +112,7 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
   const [thinking, setThinking] = useState(false);
 
   const speakerRef = useRef<SentenceSpeaker | null>(null);
+  const textInputRef = useRef<HTMLInputElement>(null);
   const idleTimerRef = useRef<number | null>(null);
   const glanceTimerRef = useRef<number | null>(null);
   const deleteStreakRef = useRef(0);
@@ -423,6 +429,15 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
     else sendFreeText(text);
   };
 
+  const { listening, interimText, handsFree, toggleMic, toggleHandsFree } =
+    useVoiceConversation({
+      busy: thinking || speaking,
+      onFinalTranscript: (text) => handleSubmit(text),
+      onInterrupt: () => speakerRef.current?.stop(),
+      onNotice,
+      onFallbackFocus: () => textInputRef.current?.focus(),
+    });
+
   const handleResetDemo = () => {
     speakerRef.current?.stop();
     if (subMode === "guided") {
@@ -709,14 +724,14 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
           <div className="flex items-center justify-between gap-3 px-1">
             <div className="flex items-center gap-3 min-w-0">
               <CompanionOrb
-                mood={orbMood}
+                mood={listening ? "listening" : orbMood}
                 emotion={emotion}
                 glance={glance}
                 size="sm"
                 hideText
                 onClick={() => {
                   if (speaking) speakerRef.current?.stop();
-                  else speakWithTone(caption, emotion);
+                  else toggleMic();
                 }}
               />
               <div className="min-w-0">
@@ -729,20 +744,24 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
                   </span>
                 </div>
                 <p className="text-[11.5px] text-[#7c7466] truncate">
-                  {thinking
-                    ? "我想一下怎么讲…"
-                    : speaking
-                      ? "正在说给你听"
-                      : glance === "desk"
-                        ? "正瞄着你写的代码"
-                        : "就在你手边，随时接话"}
+                  {listening
+                    ? "我在听…"
+                    : thinking
+                      ? "我想一下怎么讲…"
+                      : speaking
+                        ? "正在说给你听"
+                        : handsFree
+                          ? "连麦中，说完自动发"
+                          : glance === "desk"
+                            ? "正瞄着你写的代码"
+                            : "就在你手边，随时开口"}
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => speakWithTone(caption, emotion)}
-              title={voiceSettings.enabled ? "按当前情绪用豆包朗读" : "请先在右上角开启声音"}
+              title={voiceSettings.enabled ? "按当前情绪用豆包重听" : "请先在右上角开启声音"}
               className="w-8 h-8 rounded-full bg-white/90 hover:bg-white border border-[#e6dfd2] text-[#1b6fc2] flex items-center justify-center shrink-0 transition-colors"
             >
               <Volume2 className="w-3.5 h-3.5" />
@@ -756,6 +775,23 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
             >
               {renderInlineCaption(caption)}
             </div>
+
+            {(listening || handsFree) && (
+              <div className="px-4 py-2 bg-[#f0f9fb] border-t border-[#d8eef2] flex items-center gap-2 text-[12px] text-[#0f6b79]">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    listening ? "bg-[#0f8b9d] animate-pulse" : "bg-[#26c48c]"
+                  }`}
+                />
+                <span className="truncate">
+                  {listening
+                    ? interimText || "我在听呢，慢慢说…"
+                    : speaking
+                      ? "小灵说完会自动再听你接话"
+                      : "连麦待命中，停一下就会继续听"}
+                </span>
+              </div>
+            )}
 
             {subMode === "free" && nudge && (
               <div className="px-5 py-3 bg-[#fffaf0] border-t border-[#f0e4cd] space-y-2">
@@ -864,7 +900,47 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
             </div>
           )}
 
-          <div className="w-full space-y-1.5">
+          <div className="w-full space-y-2">
+            {/* 主交互：开口说话 + 连续连麦 */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleMic}
+                title={listening ? "点击结束说话" : "点击开口说话（说完自动发）"}
+                className={[
+                  "flex-1 inline-flex items-center justify-center gap-1.5 h-9 rounded-full text-[13px] font-medium transition-all shadow-[0_8px_18px_-10px_rgba(27,111,194,0.6)] active:scale-[0.98]",
+                  listening
+                    ? "bg-[#0f8b9d] text-white ring-4 ring-[#0f8b9d]/20"
+                    : "bg-[#1b6fc2] hover:bg-[#145ca3] text-white",
+                ].join(" ")}
+              >
+                {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <span>{listening ? "正在听，点我停" : "开口说话"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleHandsFree}
+                title={
+                  handsFree
+                    ? "挂断连麦（关闭自动接麦）"
+                    : "开启连麦：说完自动发，小灵说完自动再听"
+                }
+                className={[
+                  "inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[12.5px] font-medium border transition-all active:scale-[0.98] shrink-0",
+                  handsFree
+                    ? "bg-[#e6f8f0] border-[#9be2c5] text-[#0c714d]"
+                    : "bg-white hover:bg-[#f5f8fc] border-[#dfd9cc] text-[#35404d]",
+                ].join(" ")}
+              >
+                {handsFree ? (
+                  <PhoneOff className="w-3.5 h-3.5" />
+                ) : (
+                  <PhoneCall className="w-3.5 h-3.5 text-[#1b6fc2]" />
+                )}
+                <span>{handsFree ? "挂断连麦" : "连麦"}</span>
+              </button>
+            </div>
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -873,11 +949,12 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
               className="w-full flex items-center gap-1.5 rounded-full bg-white border border-[#e2dbd0] pl-4 pr-1.5 py-1.5 shadow-[0_8px_22px_-16px_rgba(24,36,50,0.22)] focus-within:ring-2 focus-within:ring-[#1b6fc2]/22"
             >
               <input
+                ref={textInputRef}
                 value={typedText}
                 onChange={(e) => setTypedText(e.target.value)}
                 placeholder={
                   subMode === "guided"
-                    ? "用自己的话接一句，或喊“没懂”…"
+                    ? "不方便说话？用文字接一句…"
                     : "直接问：这行对不对 / 先别管我…"
                 }
                 className="flex-1 min-w-0 bg-transparent text-[13.5px] focus:outline-none placeholder:text-[#988f80]"

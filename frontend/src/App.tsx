@@ -9,6 +9,8 @@ import {
   Mic,
   MicOff,
   PenTool,
+  PhoneCall,
+  PhoneOff,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -36,6 +38,7 @@ import {
   LivingJournalEntry,
 } from "./components/InlineBlocks";
 import { VoiceSettingsPopover } from "./components/VoiceSettingsPopover";
+import { useVoiceConversation } from "./hooks/useVoiceConversation";
 import {
   createStudent,
   deleteStudent,
@@ -49,9 +52,7 @@ import {
   DEFAULT_VOICE_ID,
   SentenceSpeaker,
   TONE_OPTIONS,
-  createSpeechRecognizer,
   fetchServerVoices,
-  getSpeechRecognitionStatus,
   stripPropBlocks,
   type VoiceOption,
   type VoiceSettings,
@@ -312,8 +313,6 @@ export default function App() {
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => loadVoiceSettings());
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [speaking, setSpeaking] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [interimText, setInterimText] = useState("");
   const [streaming, setStreaming] = useState(false);
 
   const [students, setStudents] = useState<Student[]>([]);
@@ -326,7 +325,6 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const speakerRef = useRef<SentenceSpeaker | null>(null);
-  const recogRef = useRef<ReturnType<typeof createSpeechRecognizer>>(null);
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
@@ -340,7 +338,8 @@ export default function App() {
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
     if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = window.setTimeout(() => setNotice(null), 4600);
+    const duration = msg.length > 28 ? 6500 : 4600;
+    noticeTimer.current = window.setTimeout(() => setNotice(null), duration);
   }, []);
 
   // 加载后端豆包 Seed-TTS 2.0 音色列表
@@ -608,51 +607,19 @@ export default function App() {
     [ensureStudent, showNotice, streaming, updateSession],
   );
 
-  const toggleMic = () => {
-    if (listening) {
-      recogRef.current?.stop();
-      setListening(false);
-      setInterimText("");
-      return;
-    }
-
-    const status = getSpeechRecognitionStatus();
-    if (!status.available) {
-      showNotice(status.reason ?? "当前环境暂不支持语音输入，已切到打字");
-      textInputRef.current?.focus();
-      return;
-    }
-
-    speakerRef.current?.stop();
-    if (streaming) abortRef.current?.abort();
-
-    const recog = createSpeechRecognizer({
-      onTranscript: (text, isFinal) => {
-        if (isFinal) {
-          setInterimText("");
-          setListening(false);
-          void speakAndStream({ session: activeSession, prompt: text });
-        } else {
-          setInterimText(text);
-        }
+  const { listening, interimText, handsFree, toggleMic, toggleHandsFree } =
+    useVoiceConversation({
+      busy: streaming || speaking,
+      onFinalTranscript: (text) => {
+        void speakAndStream({ session: activeSession, prompt: text });
       },
-      onError: (msg) => {
-        setListening(false);
-        setInterimText("");
-        showNotice(msg);
+      onInterrupt: () => {
+        speakerRef.current?.stop();
+        if (streaming) abortRef.current?.abort();
       },
-      onEnd: () => setListening(false),
+      onNotice: showNotice,
+      onFallbackFocus: () => textInputRef.current?.focus(),
     });
-    if (!recog) return;
-    recogRef.current = recog;
-    setListening(true);
-    setInterimText("");
-    try {
-      recog.start();
-    } catch {
-      setListening(false);
-    }
-  };
 
   const handleSendTyped = () => {
     const trimmed = typedText.trim();
@@ -746,15 +713,13 @@ export default function App() {
         ? "thinking"
         : "idle";
 
-  const captionText = listening
-    ? interimText || "我在听呢，慢慢说…"
-    : currentSpokenText
-      ? currentSpokenText
-      : lastAssistant?.streaming
-        ? "我想一下怎么跟你唠…"
-        : currentStudent
-          ? `嗨，${currentStudent.name}，累了也可以先跟我瞎扯两句。`
-          : "嗨，坐下来随便聊聊，顺便学点新东西。";
+  const captionText = currentSpokenText
+    ? currentSpokenText
+    : lastAssistant?.streaming
+      ? "我想一下怎么跟你唠…"
+      : currentStudent
+        ? `嗨，${currentStudent.name}，累了也可以先跟我瞎扯两句。`
+        : "嗨，坐下来随便聊聊，顺便学点新东西。";
 
   const isEmpty = activeSession.messages.length === 0;
 
@@ -897,23 +862,35 @@ export default function App() {
                           ? "我想一下怎么讲…"
                           : speaking
                             ? "正在说给你听"
-                            : "就在你手边，随时开口"}
+                            : handsFree
+                              ? "连麦中，说完自动发"
+                              : "就在你手边，随时开口"}
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={toggleMic}
-                title={listening ? "说完点我" : "开口说话"}
-                className={[
-                  "w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all shadow-sm active:scale-95",
-                  listening
-                    ? "bg-[#0f8b9d] text-white"
-                    : "bg-[#1b6fc2] hover:bg-[#145ca3] text-white",
-                ].join(" ")}
-              >
-                {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              </button>
+              {currentSpokenText && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (speaking) speakerRef.current?.stop();
+                    else {
+                      speakerRef.current?.stop();
+                      speakerRef.current?.pushDelta(currentSpokenText);
+                      speakerRef.current?.flush();
+                    }
+                  }}
+                  title={
+                    voiceSettings.enabled
+                      ? speaking
+                        ? "停止朗读"
+                        : "重听这句"
+                      : "请先在右上角开启声音"
+                  }
+                  className="w-8 h-8 rounded-full bg-white/90 hover:bg-white border border-[#e6dfd2] text-[#1b6fc2] flex items-center justify-center shrink-0 transition-colors"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             {/* AI 当前这一拍的说话白卡片 */}
@@ -924,6 +901,62 @@ export default function App() {
               >
                 {renderInlineCaption(captionText)}
               </div>
+              {(listening || handsFree) && (
+                <div className="px-4 py-2 bg-[#f0f9fb] border-t border-[#d8eef2] flex items-center gap-2 text-[12px] text-[#0f6b79]">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      listening ? "bg-[#0f8b9d] animate-pulse" : "bg-[#26c48c]"
+                    }`}
+                  />
+                  <span className="truncate">
+                    {listening
+                      ? interimText || "我在听呢，慢慢说…"
+                      : speaking
+                        ? "小灵说完会自动再听你接话"
+                        : "连麦待命中，停一下就会继续听"}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* 主交互：开口说话 + 连续连麦 */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleMic}
+                title={listening ? "点击结束说话" : "点击开口说话（说完自动发）"}
+                className={[
+                  "flex-1 inline-flex items-center justify-center gap-1.5 h-9 rounded-full text-[13px] font-medium transition-all shadow-[0_8px_18px_-10px_rgba(27,111,194,0.6)] active:scale-[0.98]",
+                  listening
+                    ? "bg-[#0f8b9d] text-white ring-4 ring-[#0f8b9d]/20"
+                    : "bg-[#1b6fc2] hover:bg-[#145ca3] text-white",
+                ].join(" ")}
+              >
+                {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <span>{listening ? "正在听，点我停" : "开口说话"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleHandsFree}
+                title={
+                  handsFree
+                    ? "挂断连麦（关闭自动接麦）"
+                    : "开启连麦：说完自动发，小灵说完自动再听"
+                }
+                className={[
+                  "inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[12.5px] font-medium border transition-all active:scale-[0.98] shrink-0",
+                  handsFree
+                    ? "bg-[#e6f8f0] border-[#9be2c5] text-[#0c714d]"
+                    : "bg-white hover:bg-[#f5f8fc] border-[#dfd9cc] text-[#35404d]",
+                ].join(" ")}
+              >
+                {handsFree ? (
+                  <PhoneOff className="w-3.5 h-3.5" />
+                ) : (
+                  <PhoneCall className="w-3.5 h-3.5 text-[#1b6fc2]" />
+                )}
+                <span>{handsFree ? "挂断连麦" : "连麦"}</span>
+              </button>
             </div>
 
             {/* 输入栏 */}
