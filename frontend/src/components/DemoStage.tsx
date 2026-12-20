@@ -207,11 +207,14 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
     });
   }, []);
 
-  const tidyDesk = useCallback(() => {
-    const visible = orderedIds(openProps.filter((k) => !rects[k]?.minimized));
-    if (visible.length === 0) return;
-    setRects((prev) => ({ ...prev, ...arrangeDeskRects(visible) }));
-  }, [openProps, rects]);
+  const tidyDesk = useCallback(
+    (boardW?: number) => {
+      const visible = orderedIds(openProps.filter((k) => !rects[k]?.minimized));
+      if (visible.length === 0) return;
+      setRects((prev) => ({ ...prev, ...arrangeDeskRects(visible, boardW) }));
+    },
+    [openProps, rects],
+  );
 
   const enterGuidedStep = useCallback(
     (idx: number, shouldSpeak = false) => {
@@ -627,13 +630,13 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
 
   return (
     <main
-      className="relative flex-1 w-full flex flex-col overflow-x-hidden"
+      className="relative flex-1 w-full flex flex-col overflow-x-clip"
       style={{
         backgroundImage: `radial-gradient(640px 360px at 18% 28%, ${meta.ambient}, transparent 70%)`,
       }}
     >
       {/* 精简一行副顶栏：模式切换 + 轻进度点 */}
-      <div className="w-full max-w-[1320px] mx-auto px-5 md:px-7 pt-2 pb-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="w-full max-w-[1760px] mx-auto px-4 md:px-6 pt-2 pb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-full bg-[#efeae0] p-0.5 text-[12px]">
           <button
             type="button"
@@ -700,9 +703,9 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
       </div>
 
       {/* 始终固定「左小灵贴身陪讲 · 右自由拖动书桌」 */}
-      <div className="flex-1 w-full max-w-[1320px] mx-auto px-5 md:px-7 pt-1 pb-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-7">
+      <div className="flex-1 w-full max-w-[1760px] mx-auto px-4 md:px-6 pt-1 pb-6 flex flex-col lg:flex-row items-start gap-5 lg:gap-6">
         {/* 左侧：小灵就在你手边说话 */}
-        <aside className="w-full lg:w-[344px] shrink-0 lg:sticky lg:top-[70px] flex flex-col gap-4 lg:pt-2">
+        <aside className="w-full lg:w-[320px] shrink-0 lg:sticky lg:top-[70px] flex flex-col gap-4 lg:pt-2">
           <div className="flex items-center justify-between gap-3 px-1">
             <div className="flex items-center gap-3 min-w-0">
               <CompanionOrb

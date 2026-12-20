@@ -43,6 +43,13 @@ export function arrangeDeskRects(ids: string[], boardW = 720): Record<string, De
 
   if (ids.length === 2) {
     const [first, second] = ids;
+    if (boardW >= 1040) {
+      const colW = Math.floor((usableW - gap) / 2);
+      const h = ids.includes("code_lab") ? 420 : 340;
+      out[first] = { x: pad, y: pad, w: colW, h, z: 1, minimized: false };
+      out[second] = { x: pad + colW + gap, y: pad, w: colW, h, z: 2, minimized: false };
+      return out;
+    }
     const h1 = first === "diagram" ? 226 : first === "reference" ? 240 : 270;
     const h2 = second === "code_lab" ? 336 : 290;
     out[first] = { x: pad, y: pad, w: usableW, h: h1, z: 1, minimized: false };
@@ -168,8 +175,8 @@ const TONE_STYLES: Record<
 type DragState = {
   id: string;
   mode: "move" | "resize";
-  startX: number;
-  startY: number;
+  startPageX: number;
+  startPageY: number;
   orig: DeskRect;
   minW: number;
   minH: number;
@@ -180,7 +187,7 @@ interface DeskBoardProps {
   items: DeskWindowItem[];
   rects: Record<string, DeskRect>;
   railItems: DeskRailEntry[];
-  onTidy?: () => void;
+  onTidy?: (boardW?: number) => void;
   onChangeRects: (updater: (prev: Record<string, DeskRect>) => Record<string, DeskRect>) => void;
   onCloseItem: (id: string) => void;
   onMinimizeItem: (id: string) => void;
@@ -249,8 +256,8 @@ export function DeskBoard({
     dragRef.current = {
       id: item.id,
       mode,
-      startX: e.clientX,
-      startY: e.clientY,
+      startPageX: e.pageX,
+      startPageY: e.pageY,
       orig: { ...rect },
       minW: item.minW ?? 260,
       minH: item.minH ?? 170,
@@ -263,8 +270,15 @@ export function DeskBoard({
   const movePointer = (e: React.PointerEvent<HTMLElement>) => {
     const st = dragRef.current;
     if (!st) return;
-    const dx = e.clientX - st.startX;
-    const dy = e.clientY - st.startY;
+    if (st.mode === "move") {
+      if (e.clientY > window.innerHeight - 56) {
+        window.scrollBy(0, 14);
+      } else if (e.clientY < 80) {
+        window.scrollBy(0, -14);
+      }
+    }
+    const dx = e.clientX + window.scrollX - st.startPageX;
+    const dy = e.clientY + window.scrollY - st.startPageY;
 
     onChangeRects((prev) => {
       const cur = prev[st.id];
@@ -289,11 +303,12 @@ export function DeskBoard({
   };
 
   const visibleItems = items.filter((item) => !rects[item.id]?.minimized);
+  const bottomSlack = draggingId ? 160 : 120;
   const boardHeight = visibleItems.reduce((acc, item) => {
     const r = rects[item.id];
     if (!r) return acc;
-    return Math.max(acc, r.y + r.h + 20);
-  }, 560);
+    return Math.max(acc, r.y + r.h + bottomSlack);
+  }, 600);
 
   const rightRail = (
     <nav
@@ -346,7 +361,7 @@ export function DeskBoard({
           <span className="hidden md:block h-px bg-[#ece5d8] mx-1.5 my-0.5" aria-hidden />
           <button
             type="button"
-            onClick={onTidy}
+            onClick={() => onTidy(boardRef.current?.clientWidth || 720)}
             title="把当前展开的材料重新整齐排布"
             className="flex flex-col items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-[10.5px] text-[#7a7060] hover:bg-[#f4efe5] hover:text-[#1f2d3d] transition-colors shrink-0 md:shrink"
           >
@@ -416,7 +431,7 @@ export function DeskBoard({
     return (
       <div
         ref={boardRef}
-        style={{ height: `${boardHeight}px` }}
+        style={{ height: `${boardHeight}px`, minHeight: "calc(100vh - 150px)" }}
         className="relative flex-1 min-w-0 rounded-3xl border border-dashed border-[#e5dfd2]/80 bg-[#faf8f4]/40 transition-[height] duration-150"
       >
         {visibleItems.map((item) => {

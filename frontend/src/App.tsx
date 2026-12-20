@@ -298,13 +298,16 @@ export default function App() {
     [deskRects, openPropPanel, openProps],
   );
 
-  const tidyDeskPanels = useCallback(() => {
-    const visible = orderKinds(
-      (Object.keys(openProps) as DeskToolKind[]).filter((k) => !deskRects[k]?.minimized),
-    );
-    if (visible.length === 0) return;
-    setDeskRects((prev) => ({ ...prev, ...arrangeDeskRects(visible) }));
-  }, [deskRects, openProps]);
+  const tidyDeskPanels = useCallback(
+    (boardW?: number) => {
+      const visible = orderKinds(
+        (Object.keys(openProps) as DeskToolKind[]).filter((k) => !deskRects[k]?.minimized),
+      );
+      if (visible.length === 0) return;
+      setDeskRects((prev) => ({ ...prev, ...arrangeDeskRects(visible, boardW) }));
+    },
+    [deskRects, openProps],
+  );
 
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => loadVoiceSettings());
   const [voices, setVoices] = useState<VoiceOption[]>([]);
@@ -861,9 +864,9 @@ export default function App() {
           backgroundImage: `radial-gradient(640px 360px at 18% 28%, ${EMOTION_META[voiceSettings.tone].ambient}, transparent 70%)`,
         }}
       >
-        <div className="w-full max-w-[1240px] mx-auto px-5 md:px-8 pt-6 pb-8 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
+        <div className="w-full max-w-[1760px] mx-auto px-4 md:px-6 pt-5 pb-8 flex flex-col lg:flex-row items-start gap-5 lg:gap-6">
           {/* 左侧：小灵始终在视线平齐的位置陪你 */}
-          <aside className="w-full lg:w-[356px] shrink-0 lg:sticky lg:top-[76px] flex flex-col gap-4">
+          <aside className="w-full lg:w-[320px] shrink-0 lg:sticky lg:top-[70px] flex flex-col gap-4">
             <div className="flex items-center justify-between gap-3 px-1">
               <div className="flex items-center gap-3 min-w-0">
                 <CompanionOrb
