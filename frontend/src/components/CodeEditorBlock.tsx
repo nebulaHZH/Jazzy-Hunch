@@ -11,10 +11,13 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
 import { bracketMatching, indentOnInput } from "@codemirror/language";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect, StateField } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import {
+  Decoration,
+  type DecorationSet,
   EditorView,
+  WidgetType,
   highlightActiveLine,
   highlightActiveLineGutter,
   keymap,
@@ -142,6 +145,18 @@ const editorTheme = EditorView.theme({
     padding: "6px 10px",
     fontSize: "12px",
   },
+  ".cm-ai-line-error": {
+    backgroundColor: "rgba(240, 101, 101, 0.16)",
+    boxShadow: "inset 3px 0 0 #f06565",
+  },
+  ".cm-ai-line-warn": {
+    backgroundColor: "rgba(240, 180, 76, 0.14)",
+    boxShadow: "inset 3px 0 0 #f0b44c",
+  },
+  ".cm-ai-line-good": {
+    backgroundColor: "rgba(58, 210, 159, 0.13)",
+    boxShadow: "inset 3px 0 0 #3ad29f",
+  },
 });
 
 function splitTopLevelArgs(sig: string): string[] {
@@ -186,12 +201,82 @@ function renderSignature(sig: string, activeIndex: number) {
   );
 }
 
+export interface CodeAnnotation {
+  line: number; // 1-indexed
+  message: string;
+  severity?: "error" | "warn" | "good";
+}
+
+const setAnnotationEffect = StateEffect.define<CodeAnnotation | null>();
+
+class InlineHintWidget extends WidgetType {
+  readonly message: string;
+  readonly severity: "error" | "warn" | "good";
+
+  constructor(message: string, severity: "error" | "warn" | "good") {
+    super();
+    this.message = message;
+    this.severity = severity;
+  }
+
+  toDOM() {
+    const span = document.createElement("span");
+    const cls =
+      this.severity === "error"
+        ? "bg-[#f06565]/20 text-[#ff9f9f] border-[#f06565]/45"
+        : this.severity === "good"
+          ? "bg-[#3ad29f]/18 text-[#7becc4] border-[#3ad29f]/45"
+          : "bg-[#f0b44c]/20 text-[#ffd98b] border-[#f0b44c]/45";
+    span.className = `ml-3 px-2 py-0.5 rounded-full border font-sans text-[11px] whitespace-nowrap align-middle ${cls}`;
+    span.textContent = `${this.severity === "good" ? "✓ " : "← "}${this.message}`;
+    return span;
+  }
+
+  eq(other: InlineHintWidget) {
+    return other.message === this.message && other.severity === this.severity;
+  }
+}
+
+const annotationField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decos, tr) {
+    for (const eff of tr.effects) {
+      if (eff.is(setAnnotationEffect)) {
+        const ann = eff.value;
+        if (!ann || ann.line < 1 || ann.line > tr.state.doc.lines) {
+          return Decoration.none;
+        }
+        const severity = ann.severity ?? "warn";
+        const lineObj = tr.state.doc.line(ann.line);
+        const lineCls =
+          severity === "error"
+            ? "cm-ai-line-error"
+            : severity === "good"
+              ? "cm-ai-line-good"
+              : "cm-ai-line-warn";
+        return Decoration.set([
+          Decoration.line({ attributes: { class: lineCls } }).range(lineObj.from),
+          Decoration.widget({
+            widget: new InlineHintWidget(ann.message, severity),
+            side: 1,
+          }).range(lineObj.to),
+        ]);
+      }
+    }
+    return decos.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 export interface CodeEditorBlockProps {
   initialCode: string;
   language: string;
   title?: string;
   task?: string;
   streaming: boolean;
+  annotation?: CodeAnnotation | null;
+  onCodeChange?: (code: string) => void;
+  onActivity?: (kind: "typing" | "delete" | "focus") => void;
   onSubmitCode: (code: string, language: string, title?: string) => void;
   onDismiss?: () => void;
 }
@@ -202,6 +287,9 @@ export function CodeEditorBlock({
   title,
   task,
   streaming,
+  annotation = null,
+  onCodeChange,
+  onActivity,
   onSubmitCode,
   onDismiss,
 }: CodeEditorBlockProps) {
@@ -215,11 +303,11 @@ export function CodeEditorBlock({
   const langCompRef = useRef(new Compartment());
   const completeCompRef = useRef(new Compartment());
   const prevInitialRef = useRef(initialCode);
-  const submitRef = useRef({ code, lang, title, streaming, onSubmitCode });
+  const submitRef = useRef({ code, lang, title, streaming, onSubmitCode, onCodeChange, onActivity });
 
   useEffect(() => {
-    submitRef.current = { code, lang, title, streaming, onSubmitCode };
-  }, [code, lang, title, streaming, onSubmitCode]);
+    submitRef.current = { code, lang, title, streaming, onSubmitCode, onCodeChange, onActivity };
+  }, [code, lang, title, streaming, onSubmitCode, onCodeChange, onActivity]);
 
   useEffect(() => {
     setLang(normalizeEditorLang(language));
@@ -243,6 +331,7 @@ export function CodeEditorBlock({
         closeBrackets(),
         oneDark,
         editorTheme,
+        annotationField,
         placeholder("直接在这里写代码，输入字母或 . 自动弹出函数提示（Ctrl+Space 手动唤起）"),
         langComp.of(langExtension(startLang)),
         completeComp.of(
@@ -270,7 +359,21 @@ export function CodeEditorBlock({
         ]),
         EditorView.updateListener.of((update) => {
           const text = update.state.doc.toString();
-          if (update.docChanged) setCode(text);
+          if (update.docChanged) {
+            setCode(text);
+            submitRef.current.onCodeChange?.(text);
+            let sawDelete = false;
+            let sawInsert = false;
+            update.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+              if (toA > fromA && inserted.length === 0) sawDelete = true;
+              if (inserted.length > 0) sawInsert = true;
+            });
+            if (sawDelete && !sawInsert) submitRef.current.onActivity?.("delete");
+            else if (sawInsert) submitRef.current.onActivity?.("typing");
+          }
+          if (update.focusChanged && update.view.hasFocus) {
+            submitRef.current.onActivity?.("focus");
+          }
           if (update.docChanged || update.selectionSet) {
             const head = update.state.selection.main.head;
             setActiveCall(detectActiveCall(text, head, submitRef.current.lang));
@@ -322,6 +425,15 @@ export function CodeEditorBlock({
       setCode(initialCode);
     }
   }, [initialCode]);
+
+  // 同步老师的行内高亮与批注
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: setAnnotationEffect.of(annotation ?? null),
+    });
+  }, [annotation]);
 
   const handleReset = () => {
     const view = viewRef.current;

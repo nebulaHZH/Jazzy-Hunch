@@ -135,12 +135,14 @@ export function InlineMermaidBlock({
   caption,
   streaming,
   onAskDiagram,
+  onDismiss,
 }: {
   mermaidCode: string;
   title?: string;
   caption?: string;
   streaming: boolean;
   onAskDiagram: (code: string, title?: string) => void;
+  onDismiss?: () => void;
 }) {
   const uid = useId().replace(/:/g, "");
   const [svg, setSvg] = useState("");
@@ -190,6 +192,16 @@ export function InlineMermaidBlock({
           >
             帮我按箭头讲
           </button>
+          {onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="p-0.5 rounded hover:bg-[#eef3f8] text-[#697c90]"
+              title="收起"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -216,6 +228,7 @@ export function InlineScratchBlock({
   prompt,
   starterNotes,
   streaming,
+  onNotesChange,
   onSubmit,
   onDismiss,
 }: {
@@ -223,6 +236,7 @@ export function InlineScratchBlock({
   prompt?: string;
   starterNotes?: string;
   streaming: boolean;
+  onNotesChange?: (notes: string) => void;
   onSubmit: (notes: string, hasDrawing: boolean) => void;
   onDismiss?: () => void;
 }) {
@@ -296,7 +310,10 @@ export function InlineScratchBlock({
       {mode === "write" ? (
         <textarea
           value={notes}
-          onChange={(e) => setNotes(e.target.value)}
+          onChange={(e) => {
+            setNotes(e.target.value);
+            onNotesChange?.(e.target.value);
+          }}
           rows={5}
           placeholder="边算边写：第一步… 第二步…"
           className="w-full scratch-paper px-4 py-2 text-[14px] text-[#2c261c] focus:outline-none resize-y"
@@ -425,6 +442,7 @@ export function InlineRefBlock({
   heading,
   excerpt,
   highlightNote,
+  staticContent,
   onAskQuote,
   onDismiss,
 }: {
@@ -433,14 +451,19 @@ export function InlineRefBlock({
   heading?: string;
   excerpt?: string;
   highlightNote?: string;
+  staticContent?: string;
   onAskQuote: (quote: string, filename: string, materialId: number) => void;
   onDismiss?: () => void;
 }) {
   const [expanded, setExpanded] = useState(!excerpt);
-  const [content, setContent] = useState("");
+  const [content, setContent] = useState(staticContent ?? "");
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    if (staticContent) {
+      setContent(staticContent);
+      return;
+    }
     if (!expanded || content || !materialId) return;
     let cancelled = false;
     setLoading(true);
@@ -454,7 +477,7 @@ export function InlineRefBlock({
     return () => {
       cancelled = true;
     };
-  }, [content, expanded, materialId]);
+  }, [content, expanded, materialId, staticContent]);
 
   const displayName = filename || `资料 #${materialId}`;
 

@@ -9,6 +9,7 @@ import {
   MicOff,
   PenTool,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Upload,
   Volume2,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { BookShelfDrawer } from "./components/BookShelfDrawer";
 import { CompanionOrb, type OrbMood } from "./components/CompanionOrb";
+import { DemoStage } from "./components/DemoStage";
 import {
   InlineCodeBlock,
   InlineMermaidBlock,
@@ -210,6 +212,10 @@ export default function App() {
   const [shelfOpen, setShelfOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [voiceMenuOpen, setVoiceMenuOpen] = useState(false);
+  const [demoMode, setDemoMode] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("demo") === "1";
+  });
   const [activeProp, setActiveProp] = useState<DeskActionPayload | null>(null);
 
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => loadVoiceSettings());
@@ -692,6 +698,23 @@ export default function App() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={() => {
+              speakerRef.current?.stop();
+              setDemoMode((v) => !v);
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12.5px] font-medium transition-colors ${
+              demoMode
+                ? "bg-[#fff3d6] text-[#9a6412] border border-[#edd096]"
+                : "bg-white/85 hover:bg-white border border-[#e7e2d7] text-[#46515e]"
+            }`}
+            title="切换前端互动原型预览（假数据，不影响真实对话）"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{demoMode ? "真实对话" : "演示预览"}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setVoiceMenuOpen((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12.5px] font-medium transition-colors ${
               voiceSettings.enabled
@@ -737,7 +760,14 @@ export default function App() {
         </div>
       )}
 
-      {/* 唯一专注舞台：只有陪伴光球 + 此刻这一拍的话 + 按需出现的道具（不展示对话记录） */}
+      {demoMode ? (
+        <DemoStage
+          voiceSettings={voiceSettings}
+          onExitDemo={() => setDemoMode(false)}
+          onNotice={showNotice}
+        />
+      ) : (
+      /* 唯一专注舞台：只有陪伴光球 + 此刻这一拍的话 + 按需出现的道具（不展示对话记录） */
       <main className="flex-1 w-full max-w-[780px] mx-auto px-5 py-5 md:py-7 flex flex-col items-center justify-center gap-5">
         <CompanionOrb
           mood={orbMood}
@@ -969,6 +999,7 @@ export default function App() {
           </div>
         )}
       </main>
+      )}
 
       {/* 默认彻底隐藏的轻量回顾抽屉（仅你主动点「看一眼刚才」才展开） */}
       {recapOpen && (
