@@ -25,7 +25,9 @@ const FATAL_ERRORS = new Set([
 /**
  * 语音交流控制器：
  * - 单次点击「开口说话」：立即打断 AI 播报并收音，说完自动发送
- * - 「连麦」连续对话：AI 说完并静默 850ms 后自动重新开麦，避免回声与频繁点击
+ * - 「连麦」连续对话：开启后持续保持接听（沉默思考/写代码不会自动挂麦），
+ *   仅在 AI 思考或播报期间短暂避让回声，结束后自动重新开麦，直到手动点「挂断连麦」
+ *   或遇到权限/设备/网络等硬性错误。
  */
 export function useVoiceConversation({
   busy,
@@ -41,7 +43,9 @@ export function useVoiceConversation({
   const recogRef = useRef<ReturnType<typeof createSpeechRecognizer>>(null);
   const resumeTimerRef = useRef<number | null>(null);
   const turnSentAtRef = useRef(0);
-  const noSpeechStreakRef = useRef(0);
+  const lastStartAtRef = useRef(0);
+  const fastFailStreakRef = useRef(0);
+  const lastEndWasBusyRef = useRef(false);
   const handsFreeRef = useRef(false);
   const listeningRef = useRef(false);
   const busyRef = useRef(busy);
@@ -107,11 +111,12 @@ export function useVoiceConversation({
 
       let hadError = false;
       let gotTranscript = false;
+      lastStartAtRef.current = Date.now();
       const recog = createSpeechRecognizer({
         onTranscript: (text, isFinal) => {
           gotTranscript = true;
+          fastFailStreakRef.current = 0;
           if (isFinal) {
-            noSpeechStreakRef.current = 0;
             turnSentAtRef.current = Date.now();
             setInterimText("");
             listeningRef.current = false;
@@ -124,6 +129,7 @@ export function useVoiceConversation({
         },
         onError: (msg, code) => {
           hadError = true;
+          const elapsed = Date.now() - lastStartAtRef.current;
           recogRef.current = null;
           listeningRef.current = false;
           setListening(false);
@@ -138,12 +144,15 @@ export function useVoiceConversation({
           }
 
           if (code === "no-speech" && handsFreeRef.current) {
-            noSpeechStreakRef.current += 1;
-            if (noSpeechStreakRef.current >= 2) {
-              noSpeechStreakRef.current = 0;
+            // 连麦模式下沉默思考/看代码不挂麦，静默等待 effect 自动续听
+            lastEndWasBusyRef.current = false;
+            if (elapsed < 600) fastFailStreakRef.current += 1;
+            else fastFailStreakRef.current = 0;
+            if (fastFailStreakRef.current >= 5) {
+              fastFailStreakRef.current = 0;
               handsFreeRef.current = false;
               setHandsFree(false);
-              callbacksRef.current.onNotice("一会儿没听到声音，先帮你挂麦啦，随时再开。");
+              callbacksRef.current.onNotice("语音识别持续秒断，先帮你暂停连麦；可检查麦克风或重开。");
             }
             return;
           }
@@ -152,17 +161,20 @@ export function useVoiceConversation({
         },
         onEnd: () => {
           const hadRecog = recogRef.current !== null;
+          const elapsed = Date.now() - lastStartAtRef.current;
           recogRef.current = null;
           listeningRef.current = false;
           setListening(false);
           setInterimText("");
           if (hadRecog && !gotTranscript && !hadError && handsFreeRef.current && !busyRef.current) {
-            noSpeechStreakRef.current += 1;
-            if (noSpeechStreakRef.current >= 2) {
-              noSpeechStreakRef.current = 0;
+            lastEndWasBusyRef.current = false;
+            if (elapsed < 600) fastFailStreakRef.current += 1;
+            else fastFailStreakRef.current = 0;
+            if (fastFailStreakRef.current >= 5) {
+              fastFailStreakRef.current = 0;
               handsFreeRef.current = false;
               setHandsFree(false);
-              callbacksRef.current.onNotice("一会儿没听到声音，先帮你挂麦啦，随时再开。");
+              callbacksRef.current.onNotice("语音识别持续秒断，先帮你暂停连麦；可检查麦克风或重开。");
             }
           }
         },
@@ -186,25 +198,32 @@ export function useVoiceConversation({
     [stopRecognizer],
   );
 
-  // 连麦模式下：AI 播报/回复结束并静默 850ms 后自动重新开麦
+  // 连麦模式下：AI 播报结束后避让 700ms 续听；平时静默结束后 350ms 自动无缝续听
   useEffect(() => {
-    if (!handsFree) {
+    if (busy) {
+      lastEndWasBusyRef.current = true;
       clearResumeTimer();
       return;
     }
-    if (busy || listening) {
+    if (!handsFree || listening) {
       clearResumeTimer();
       return;
     }
 
     const sinceSent = Date.now() - turnSentAtRef.current;
     const minWaitAfterSend = sinceSent < 1200 ? 1200 - sinceSent : 0;
-    const delay = Math.max(850, minWaitAfterSend);
+    const baseDelay = lastEndWasBusyRef.current
+      ? 700
+      : fastFailStreakRef.current > 0
+        ? 1200
+        : 350;
+    const delay = Math.max(baseDelay, minWaitAfterSend);
 
     clearResumeTimer();
     resumeTimerRef.current = window.setTimeout(() => {
       resumeTimerRef.current = null;
       if (handsFreeRef.current && !busyRef.current && !listeningRef.current) {
+        lastEndWasBusyRef.current = false;
         startListening(false);
       }
     }, delay);
@@ -224,10 +243,11 @@ export function useVoiceConversation({
     if (listeningRef.current) {
       handsFreeRef.current = false;
       setHandsFree(false);
+      fastFailStreakRef.current = 0;
       stopRecognizer();
       return;
     }
-    noSpeechStreakRef.current = 0;
+    fastFailStreakRef.current = 0;
     startListening(true);
   }, [startListening, stopRecognizer]);
 
@@ -235,7 +255,7 @@ export function useVoiceConversation({
     if (handsFreeRef.current) {
       handsFreeRef.current = false;
       setHandsFree(false);
-      noSpeechStreakRef.current = 0;
+      fastFailStreakRef.current = 0;
       stopRecognizer();
       callbacksRef.current.onNotice("已挂断连麦，随时可以再点「连麦」。");
       return;
@@ -250,14 +270,15 @@ export function useVoiceConversation({
       return;
     }
 
-    noSpeechStreakRef.current = 0;
+    fastFailStreakRef.current = 0;
+    lastEndWasBusyRef.current = false;
     handsFreeRef.current = true;
     setHandsFree(true);
     if (!startListening(true)) {
       handsFreeRef.current = false;
       setHandsFree(false);
     } else {
-      callbacksRef.current.onNotice("已开启连麦：说完自动发，小灵说完自动再听。");
+      callbacksRef.current.onNotice("已开启连麦：会一直保持接听，直到你点「挂断连麦」。");
     }
   }, [startListening, stopRecognizer]);
 
