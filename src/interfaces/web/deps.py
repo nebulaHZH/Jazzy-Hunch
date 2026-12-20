@@ -51,6 +51,7 @@ def get_teacher_agent(
         agent=request.app.state.teacher_agent,
         file_repo=file_repo,
         student_repo=student_repo,
+        code_coach_agent=getattr(request.app.state, "code_coach_agent", None),
     )
 
 

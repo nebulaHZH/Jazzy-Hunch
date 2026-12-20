@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from src.agent.desk_coach import create_code_coach_agent
 from src.agent.outline import create_card_coach_agent, create_outline_agent
 from src.agent.teacher import create_model, create_teacher_agent
 from src.errors import AppError
@@ -42,6 +43,7 @@ async def lifespan(app: FastAPI):
     app.state.teacher_agent = create_teacher_agent(model)
     app.state.outline_agent = create_outline_agent(model)
     app.state.card_coach_agent = create_card_coach_agent(model)
+    app.state.code_coach_agent = create_code_coach_agent(model)
     yield
 
 

@@ -21,6 +21,32 @@ export interface ToolTraceItem {
 }
 
 export type DeskToolKind = "code_lab" | "scratchpad" | "diagram" | "reference";
+export type DeskSubMode = "guided" | "free";
+export type CompanionMood = "chat" | "happy" | "warm" | "calm" | "excited";
+
+export interface CodeAnnotation {
+  line: number;
+  message: string;
+  severity?: "error" | "warn" | "good";
+}
+
+export interface GuideState {
+  step_title: string;
+  step_index: number;
+  total_steps: number;
+  quick_choices: string[];
+  understood: boolean;
+  mood: CompanionMood;
+}
+
+export interface CodeInspectResult {
+  should_nudge: boolean;
+  all_good: boolean;
+  nudge_text: string;
+  hint_text: string;
+  annotation: CodeAnnotation | null;
+  mood: CompanionMood;
+}
 
 export interface CodeLabPayload {
   desk_action: "code_lab";
@@ -104,6 +130,18 @@ export type StreamEvent =
       tool_name: string;
       status: string;
       payload: DeskActionPayload;
+    }
+  | {
+      type: "code_annotation";
+      tool_call_id: string;
+      tool_name: string;
+      annotation: CodeAnnotation;
+    }
+  | {
+      type: "guide_state";
+      tool_call_id: string;
+      tool_name: string;
+      state: GuideState;
     }
   | {
       type: "text_delta";

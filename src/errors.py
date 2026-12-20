@@ -83,3 +83,10 @@ class TTSSynthesisError(AppError):
     default_message = "语音合成失败，请稍后重试"
     status_code = 502
 
+
+class CodeInspectError(AppError):
+    """实时代码检查服务失败。"""
+
+    default_message = "代码检查失败，请稍后重试"
+    status_code = 502
+

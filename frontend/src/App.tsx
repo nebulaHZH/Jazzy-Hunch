@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
   ArrowUp,
+  Bell,
+  BellOff,
   Code2,
+  Eye,
   FileText,
   GitBranch,
+  HelpCircle,
   History,
   Library,
   Mic,
@@ -43,6 +48,7 @@ import {
   createStudent,
   deleteStudent,
   humanizeToolName,
+  inspectCode,
   listMaterials,
   listStudents,
   streamChat,
@@ -60,9 +66,12 @@ import {
 } from "./lib/voice";
 import type {
   ChatTurn,
+  CodeAnnotation,
   DeskActionPayload,
   DeskSession,
+  DeskSubMode,
   DeskToolKind,
+  GuideState,
   Student,
   ToolTraceItem,
   UploadedMaterial,
@@ -200,25 +209,41 @@ function extractPropFromMarkdown(raw: string): DeskActionPayload | null {
   };
 }
 
-function buildPersonaPrompt(history: ChatTurn[], userText: string): string {
-  const guide = [
-    "[相处方式提示：像坐在我对面的老朋友兼私教一样说话，轻松有人情味，可以开个小玩笑、唠句家常；",
-    "重要：这是语音陪聊，不是写文章！每次只说 1~2 个短句（总共尽量 25~55 字），只抛一个点、一个小包袱或一个小问题，说完就停下来等我接话；",
-    "千万别把“讲笑话+讲道理+追问”全挤在一段里，也别连写好几段，别列长篇大纲。",
-    "因为正文会直接语音念出来：口语里不要放表情包/emoji，不要直接写带下划线或反引号的代码名（要提就用大白话称呼，具体代码放代码块里），",
-    "多用短句和“，”“。”“？”“……”留出自然停顿和语气起伏，别一口气写长难句或堆满破折号。",
-    "需要我动手写代码时直接输出 ```python 代码块；需要画图时输出 ```mermaid 代码块；",
-    "需要我在草稿纸上演算/画草图时输出 ```scratchpad 块（正文写题目提示即可）。",
-    "系统会自动把它们摆到我眼前，你嘴上不用把代码或草稿内容重复念一遍。]",
-  ].join("");
+function extractAnnotationFromMarkdown(raw: string): CodeAnnotation | null {
+  const regex = /```annotate\s*\n([\s\S]*?)```/gi;
+  let match: RegExpExecArray | null = null;
+  let last: RegExpExecArray | null = null;
+  while ((match = regex.exec(raw)) !== null) {
+    last = match;
+  }
+  if (!last) return null;
+  try {
+    const obj = JSON.parse((last[1] ?? "").trim()) as {
+      line?: number;
+      message?: string;
+      severity?: "error" | "warn" | "good";
+    };
+    if (typeof obj.line !== "number" || !obj.message) return null;
+    const sev =
+      obj.severity === "error" || obj.severity === "good" ? obj.severity : "warn";
+    return {
+      line: Math.max(1, Math.round(obj.line)),
+      message: obj.message.trim().slice(0, 48),
+      severity: sev,
+    };
+  } catch {
+    return null;
+  }
+}
 
-  const recent = history
+function buildHistoryPayload(history: ChatTurn[]): { role: "user" | "assistant"; content: string }[] {
+  return history
     .filter((m) => !m.streaming && m.content.trim())
     .slice(-8)
-    .map((m) => `${m.role === "user" ? "我" : "你"}：${m.content.trim().slice(0, 260)}`);
-
-  if (recent.length === 0) return `${guide}\n\n${userText}`;
-  return `${guide}\n\n刚才聊到：\n${recent.join("\n\n")}\n\n---\n我刚刚说：\n${userText}`;
+    .map((m) => ({
+      role: m.role,
+      content: m.content.trim().slice(0, 260),
+    }));
 }
 
 export default function App() {
@@ -238,8 +263,47 @@ export default function App() {
   const openPropsRef = useRef(openProps);
   openPropsRef.current = openProps;
 
-  const openPropPanel = useCallback((payload: DeskActionPayload) => {
+  // 真实后端共学状态：推导/自由模式 + 进度状态 + 实时代码批注与主动提醒
+  const [subMode, setSubMode] = useState<DeskSubMode>("guided");
+  const [guideState, setGuideState] = useState<GuideState | null>(null);
+  const [codeAnnotation, setCodeAnnotation] = useState<CodeAnnotation | null>(null);
+  const [proactiveEnabled, setProactiveEnabled] = useState(true);
+  const [checkingCode, setCheckingCode] = useState(false);
+  const [glance, setGlance] = useState<"center" | "desk">("center");
+  const [nudge, setNudge] = useState<{
+    text: string;
+    hintText: string;
+    annotation: CodeAnnotation | null;
+    mood: VoiceTone;
+  } | null>(null);
+
+  const codeDraftRef = useRef("");
+  const codeLangRef = useRef("python");
+  const codeTaskRef = useRef("");
+  const notesDraftRef = useRef("");
+  const lastInspectedCodeRef = useRef("");
+  const lastInspectAtRef = useRef(0);
+  const deleteStreakRef = useRef(0);
+  const idleTimerRef = useRef<number | null>(null);
+  const glanceTimerRef = useRef<number | null>(null);
+  const inspectAbortRef = useRef<AbortController | null>(null);
+  const subModeRef = useRef(subMode);
+  const proactiveRef = useRef(proactiveEnabled);
+  subModeRef.current = subMode;
+  proactiveRef.current = proactiveEnabled;
+
+  const openPropPanel = useCallback((payload: DeskActionPayload, preserveDraft = false) => {
     const kind = payload.desk_action;
+    if (kind === "code_lab" && !preserveDraft) {
+      codeDraftRef.current = payload.starter_code ?? "";
+      codeLangRef.current = payload.language || "python";
+      codeTaskRef.current = payload.task || "";
+      lastInspectedCodeRef.current = "";
+      setCodeAnnotation(null);
+      setNudge(null);
+    } else if (kind === "scratchpad" && !preserveDraft) {
+      notesDraftRef.current = payload.starter_notes ?? "";
+    }
     const prev = openPropsRef.current;
     const next = { ...prev, [kind]: payload };
     openPropsRef.current = next;
@@ -251,6 +315,14 @@ export default function App() {
   const clearDeskProps = useCallback(() => {
     setOpenProps({});
     openPropsRef.current = {};
+    setGuideState(null);
+    setCodeAnnotation(null);
+    setNudge(null);
+    codeDraftRef.current = "";
+    codeTaskRef.current = "";
+    notesDraftRef.current = "";
+    lastInspectedCodeRef.current = "";
+    inspectAbortRef.current?.abort();
     // 切换会话时仅隐藏当前已开内容，不清空各材料位置记忆
     setDeskRects((prev) => {
       const next: Record<string, DeskRect> = {};
@@ -262,6 +334,17 @@ export default function App() {
   }, []);
 
   const closePropPanel = useCallback((kind: DeskToolKind) => {
+    if (kind === "code_lab") {
+      codeDraftRef.current = "";
+      codeTaskRef.current = "";
+      lastInspectedCodeRef.current = "";
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+      inspectAbortRef.current?.abort();
+      setCodeAnnotation(null);
+      setNudge(null);
+    } else if (kind === "scratchpad") {
+      notesDraftRef.current = "";
+    }
     setOpenProps((prev) => {
       const copy = { ...prev };
       delete copy[kind];
@@ -293,7 +376,7 @@ export default function App() {
           return { ...prev, [kind]: { ...cur, minimized: true } };
         });
       } else {
-        openPropPanel(openProps[kind] ?? fallbackPayload);
+        openPropPanel(openProps[kind] ?? fallbackPayload, Boolean(openProps[kind]));
       }
     },
     [deskRects, openPropPanel, openProps],
@@ -311,6 +394,7 @@ export default function App() {
   );
 
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => loadVoiceSettings());
+  const [companionMood, setCompanionMood] = useState<VoiceTone>(() => loadVoiceSettings().tone);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [speaking, setSpeaking] = useState(false);
   const [streaming, setStreaming] = useState(false);
@@ -371,19 +455,24 @@ export default function App() {
       (isSpeaking) => setSpeaking(isSpeaking),
       (msg) => showNotice(msg),
     );
-    speaker.updateSettings(voiceSettings);
+    speaker.updateSettings({ ...voiceSettings, tone: companionMood });
     speakerRef.current = speaker;
-    return () => speaker.stop();
+    return () => {
+      speaker.stop();
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+      if (glanceTimerRef.current) window.clearTimeout(glanceTimerRef.current);
+      inspectAbortRef.current?.abort();
+    };
   }, [showNotice]);
 
   useEffect(() => {
-    speakerRef.current?.updateSettings(voiceSettings);
+    speakerRef.current?.updateSettings({ ...voiceSettings, tone: companionMood });
     try {
       localStorage.setItem(VOICE_STORAGE_KEY, JSON.stringify(voiceSettings));
     } catch {
       // 忽略
     }
-  }, [voiceSettings]);
+  }, [voiceSettings, companionMood]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -458,6 +547,9 @@ export default function App() {
       if (!student || streaming) return;
 
       speakerRef.current?.stop();
+      inspectAbortRef.current?.abort();
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+      setNudge(null);
       setVoiceMenuOpen(false);
       const targetId = opts.session.id;
       const mergedMatIds = Array.from(
@@ -481,7 +573,11 @@ export default function App() {
         createdAt: nowTime(),
       };
 
-      const fullPrompt = buildPersonaPrompt(opts.session.messages, opts.prompt);
+      const historyPayload = buildHistoryPayload(opts.session.messages);
+      const codeSnapshot = codeDraftRef.current;
+      const codeLangSnapshot = codeLangRef.current;
+      const codeTaskSnapshot = codeTaskRef.current;
+      const notesSnapshot = notesDraftRef.current;
       updateSession(targetId, (s) => ({
         ...s,
         title:
@@ -498,12 +594,21 @@ export default function App() {
       abortRef.current = controller;
       let accText = "";
       let gotExplicitDeskAction = false;
+      let gotExplicitAnnotation = false;
+      let lastAutoPropKey = "";
+      let lastAutoAnnKey = "";
 
       try {
         await streamChat({
-          message: fullPrompt,
+          message: opts.prompt,
           studentId: student.id,
           materialIds: mergedMatIds,
+          mode: subModeRef.current,
+          history: historyPayload,
+          currentCode: codeSnapshot,
+          currentCodeLanguage: codeLangSnapshot,
+          currentCodeTask: codeTaskSnapshot,
+          currentNotes: notesSnapshot,
           signal: controller.signal,
           onEvent: (ev) => {
             if (ev.type === "tool_call") {
@@ -546,12 +651,36 @@ export default function App() {
                     : m,
                 ),
               }));
+            } else if (ev.type === "code_annotation") {
+              gotExplicitAnnotation = true;
+              setCodeAnnotation(ev.annotation);
+            } else if (ev.type === "guide_state") {
+              setGuideState(ev.state);
+              if (ev.state.mood) {
+                setCompanionMood(ev.state.mood);
+              }
             } else if (ev.type === "text_delta") {
               accText += ev.content;
               speakerRef.current?.pushDelta(ev.content);
               if (!gotExplicitDeskAction) {
                 const autoProp = extractPropFromMarkdown(accText);
-                if (autoProp) openPropPanel(autoProp);
+                if (autoProp) {
+                  const propKey = JSON.stringify(autoProp);
+                  if (propKey !== lastAutoPropKey) {
+                    lastAutoPropKey = propKey;
+                    openPropPanel(autoProp);
+                  }
+                }
+              }
+              if (!gotExplicitAnnotation) {
+                const autoAnn = extractAnnotationFromMarkdown(accText);
+                if (autoAnn) {
+                  const annKey = JSON.stringify(autoAnn);
+                  if (annKey !== lastAutoAnnKey) {
+                    lastAutoAnnKey = annKey;
+                    setCodeAnnotation(autoAnn);
+                  }
+                }
               }
               updateSession(targetId, (s) => ({
                 ...s,
@@ -573,7 +702,23 @@ export default function App() {
               speakerRef.current?.flush();
               if (!gotExplicitDeskAction) {
                 const autoProp = extractPropFromMarkdown(accText);
-                if (autoProp) openPropPanel(autoProp);
+                if (autoProp) {
+                  const propKey = JSON.stringify(autoProp);
+                  if (propKey !== lastAutoPropKey) {
+                    lastAutoPropKey = propKey;
+                    openPropPanel(autoProp);
+                  }
+                }
+              }
+              if (!gotExplicitAnnotation) {
+                const autoAnn = extractAnnotationFromMarkdown(accText);
+                if (autoAnn) {
+                  const annKey = JSON.stringify(autoAnn);
+                  if (annKey !== lastAutoAnnKey) {
+                    lastAutoAnnKey = annKey;
+                    setCodeAnnotation(autoAnn);
+                  }
+                }
               }
               updateSession(targetId, (s) => ({
                 ...s,
@@ -604,7 +749,115 @@ export default function App() {
         setStreaming(false);
       }
     },
-    [ensureStudent, showNotice, streaming, updateSession],
+    [ensureStudent, openPropPanel, showNotice, streaming, updateSession],
+  );
+
+  const speakShortLine = useCallback(
+    (text: string, mood: VoiceTone) => {
+      if (!voiceSettings.enabled || !text.trim()) return;
+      const sp = speakerRef.current;
+      if (!sp) return;
+      sp.stop();
+      sp.updateSettings({ ...voiceSettings, tone: mood });
+      sp.pushDelta(text);
+      sp.flush();
+    },
+    [voiceSettings],
+  );
+
+  const runProactiveCodeCheck = useCallback(
+    async (force = false) => {
+      const code = codeDraftRef.current.trim();
+      if (!backendOnline || streaming || checkingCode) return;
+      if (!force) {
+        if (subModeRef.current !== "free" || !proactiveRef.current) return;
+        if (speaking) return;
+        if (code.length < 12) return;
+        if (code === lastInspectedCodeRef.current) return;
+        if (Date.now() - lastInspectAtRef.current < 25_000) return;
+      } else if (!code) {
+        showNotice("先在代码框里写两行，小灵才能帮你瞄一眼哦～");
+        return;
+      }
+
+      inspectAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      inspectAbortRef.current = ctrl;
+      lastInspectedCodeRef.current = code;
+      lastInspectAtRef.current = Date.now();
+      setCheckingCode(true);
+
+      try {
+        const lastAi = [...activeSession.messages].reverse().find((m) => m.role === "assistant");
+        const recentCtx = lastAi ? stripPropBlocks(lastAi.content).slice(0, 180) : "";
+        const res = await inspectCode({
+          code: codeDraftRef.current,
+          language: codeLangRef.current,
+          task: codeTaskRef.current,
+          recentContext: recentCtx,
+          signal: ctrl.signal,
+        });
+
+        if (ctrl.signal.aborted) return;
+        if (res.annotation) setCodeAnnotation(res.annotation);
+        if (res.should_nudge && (res.nudge_text || res.hint_text)) {
+          setCompanionMood(res.mood || "warm");
+          if (res.all_good) {
+            setNudge(null);
+            const cheer = res.hint_text || res.nudge_text;
+            showNotice(cheer);
+            if (force) speakShortLine(cheer, "excited");
+          } else {
+            setNudge({
+              text: res.nudge_text || "这行好像有点小状况，要不要给你个小提示？",
+              hintText: res.hint_text || res.nudge_text,
+              annotation: res.annotation,
+              mood: res.mood || "warm",
+            });
+            if (force) speakShortLine(res.nudge_text || res.hint_text, res.mood || "warm");
+          }
+        } else if (force) {
+          showNotice("目前看起来挺顺的，接着往下写就行～");
+        }
+      } catch (err) {
+        if ((err as Error).name !== "AbortError" && force) {
+          showNotice(`看代码失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+      } finally {
+        if (inspectAbortRef.current === ctrl) inspectAbortRef.current = null;
+        setCheckingCode(false);
+      }
+    },
+    [activeSession.messages, backendOnline, checkingCode, showNotice, speaking, speakShortLine, streaming],
+  );
+
+  const handleEditorActivity = useCallback(
+    (kind: "typing" | "delete" | "focus") => {
+      setGlance("desk");
+      if (glanceTimerRef.current) window.clearTimeout(glanceTimerRef.current);
+      glanceTimerRef.current = window.setTimeout(() => setGlance("center"), 3200);
+
+      if (kind !== "focus") {
+        inspectAbortRef.current?.abort();
+      }
+      if (subModeRef.current !== "free" || !proactiveRef.current) return;
+
+      if (kind === "delete") {
+        deleteStreakRef.current += 1;
+        if (deleteStreakRef.current >= 4) {
+          deleteStreakRef.current = 0;
+          void runProactiveCodeCheck(false);
+        }
+      } else if (kind === "typing") {
+        deleteStreakRef.current = 0;
+      }
+
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = window.setTimeout(() => {
+        void runProactiveCodeCheck(false);
+      }, 7500);
+    },
+    [runProactiveCodeCheck],
   );
 
   const { listening, interimText, handsFree, toggleMic, toggleHandsFree } =
@@ -662,9 +915,13 @@ export default function App() {
 
   const handleSubmitInlineCode = (code: string, language: string, title?: string) => {
     if (streaming) return;
+    codeDraftRef.current = code;
+    codeLangRef.current = language;
+    if (title) codeTaskRef.current = title;
+    setNudge(null);
     void speakAndStream({
       session: activeSession,
-      prompt: `我在代码框里改好了这段 ${language} 代码${title ? `（${title}）` : ""}：\n\`\`\`${language}\n${code}\n\`\`\`\n请用轻松口语点评哪里写得好、哪里有坑；如果有 bug 先反问提示我，别直接贴完答案。`,
+      prompt: `我改好了代码框里的 ${language} 代码${title ? `（${title}）` : ""}，请结合代码行号帮我看看哪里写得好、哪里有坑。若有问题用 annotate_code 圈出最关键的 1 行并反问提示我，别直接贴完答案。`,
       visibleText: `我改好这段 ${language} 代码了，你看看？`,
     });
   };
@@ -806,12 +1063,15 @@ export default function App() {
         onClose={() => setVoiceMenuOpen(false)}
         settings={voiceSettings}
         voices={voices}
-        onChange={(patch) => setVoiceSettings((prev) => ({ ...prev, ...patch }))}
+        onChange={(patch) => {
+          setVoiceSettings((prev) => ({ ...prev, ...patch }));
+          if (patch.tone) setCompanionMood(patch.tone);
+        }}
         onError={showNotice}
       />
 
       {notice && (
-        <div className="fixed top-[62px] left-1/2 -translate-x-1/2 z-30 max-w-[90vw] rounded-full bg-white border border-[#e3ddd0] shadow-md px-4 py-1.5 text-[12.5px] text-[#3a3328] text-center">
+        <div className="fixed top-[62px] left-1/2 -translate-x-1/2 z-30 w-max max-w-[min(560px,calc(100vw-32px))] rounded-2xl bg-white/95 backdrop-blur-sm border border-[#e3ddd0] shadow-md px-4 py-2 text-[12.5px] leading-relaxed text-[#3a3328] text-center whitespace-normal break-words">
           {notice}
         </div>
       )}
@@ -826,17 +1086,92 @@ export default function App() {
       <main
         className="flex-1 w-full"
         style={{
-          backgroundImage: `radial-gradient(640px 360px at 18% 28%, ${EMOTION_META[voiceSettings.tone].ambient}, transparent 70%)`,
+          backgroundImage: `radial-gradient(640px 360px at 18% 28%, ${EMOTION_META[companionMood].ambient}, transparent 70%)`,
         }}
       >
-        <div className="w-full max-w-[1760px] mx-auto px-4 md:px-6 pt-5 pb-8 flex flex-col lg:flex-row items-start gap-5 lg:gap-6">
+        {/* 精简副顶栏：手把手推导 / 自由书桌 + 实时进度点 */}
+        <div className="w-full max-w-[1760px] mx-auto px-4 md:px-6 pt-2 pb-2 flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-full bg-[#efeae0] p-0.5 text-[12px]">
+            <button
+              type="button"
+              onClick={() => {
+                setSubMode("guided");
+                setNudge(null);
+                if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+              }}
+              className={`px-3 py-1 rounded-full font-medium transition-all ${
+                subMode === "guided"
+                  ? "bg-white text-[#1b6fc2] shadow-[0_2px_8px_-3px_rgba(20,40,60,0.2)]"
+                  : "text-[#6b6254] hover:text-[#2a241c]"
+              }`}
+            >
+              手把手推导
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSubMode("free");
+                setNudge(null);
+              }}
+              className={`px-3 py-1 rounded-full font-medium transition-all ${
+                subMode === "free"
+                  ? "bg-white text-[#1b6fc2] shadow-[0_2px_8px_-3px_rgba(20,40,60,0.2)]"
+                  : "text-[#6b6254] hover:text-[#2a241c]"
+              }`}
+            >
+              自由书桌
+            </button>
+          </div>
+
+          {subMode === "guided" ? (
+            <div className="flex items-center gap-2">
+              {Array.from({ length: guideState?.total_steps ?? 5 }).map((_, idx) => {
+                const stepNum = idx + 1;
+                const current = guideState ? stepNum === guideState.step_index : stepNum === 1;
+                const done = guideState
+                  ? stepNum < guideState.step_index ||
+                    (stepNum === guideState.step_index && guideState.understood)
+                  : false;
+                return (
+                  <span key={stepNum} className="inline-flex items-center gap-1.5">
+                    <span
+                      className={`rounded-full transition-all duration-300 ${
+                        current
+                          ? "w-6 h-1.5 bg-[#1b6fc2]"
+                          : done
+                            ? "w-2 h-2 bg-[#26c48c]"
+                            : "w-1.5 h-1.5 bg-[#d5cec0]"
+                      }`}
+                    />
+                    {current && (
+                      <span className="text-[12px] font-medium text-[#2c4057]">
+                        {guideState
+                          ? `${guideState.step_index}/${guideState.total_steps} · ${guideState.step_title}`
+                          : "边聊边推 · 一步步讲透"}
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="text-[11.5px] text-[#837766]">
+              抓标题拖动 · 右下角缩放 · 写代码停顿或连删会轻声提醒
+            </span>
+          )}
+
+          <span className="hidden sm:inline-block w-[88px]" aria-hidden />
+        </div>
+
+        <div className="w-full max-w-[1760px] mx-auto px-4 md:px-6 pt-2 pb-8 flex flex-col lg:flex-row items-start gap-5 lg:gap-6">
           {/* 左侧：小灵始终在视线平齐的位置陪你 */}
           <aside className="w-full lg:w-[320px] shrink-0 lg:sticky lg:top-[70px] flex flex-col gap-4">
             <div className="flex items-center justify-between gap-3 px-1">
               <div className="flex items-center gap-3 min-w-0">
                 <CompanionOrb
                   mood={orbMood}
-                  emotion={voiceSettings.tone}
+                  emotion={companionMood}
+                  glance={glance}
                   size="sm"
                   hideText
                   onClick={() => {
@@ -848,9 +1183,9 @@ export default function App() {
                   <div className="flex items-center gap-2">
                     <span className="text-[14.5px] font-semibold text-[#1d2b3b]">小灵</span>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ${EMOTION_META[voiceSettings.tone].badge}`}
+                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium transition-colors duration-300 ${EMOTION_META[companionMood].badge}`}
                     >
-                      {EMOTION_META[voiceSettings.tone].label}
+                      {EMOTION_META[companionMood].label}
                     </span>
                   </div>
                   <p className="text-[11.5px] text-[#7c7466] truncate">
@@ -858,13 +1193,17 @@ export default function App() {
                       ? `正在${humanizeToolName(activeTools[activeTools.length - 1].tool_name)}…`
                       : listening
                         ? "我在听…"
-                        : streaming
-                          ? "我想一下怎么讲…"
-                          : speaking
-                            ? "正在说给你听"
-                            : handsFree
-                              ? "连麦中，说完自动发"
-                              : "就在你手边，随时开口"}
+                        : checkingCode
+                          ? "正瞄着你刚写的代码…"
+                          : streaming
+                            ? "我想一下怎么讲…"
+                            : speaking
+                              ? "正在说给你听"
+                              : glance === "desk"
+                                ? "正瞄着你写的代码"
+                                : handsFree
+                                  ? "连麦中，说完自动发"
+                                  : "就在你手边，随时开口"}
                   </p>
                 </div>
               </div>
@@ -897,10 +1236,42 @@ export default function App() {
             <div className="rounded-3xl bg-white/95 backdrop-blur-sm border border-[#e9e2d5] shadow-[0_14px_38px_-24px_rgba(24,36,52,0.22)] overflow-hidden">
               <div
                 className="px-5 py-4 text-[15.5px] leading-[1.78] font-medium text-[#1c2a3a] whitespace-pre-line break-words transition-colors duration-500"
-                style={{ borderLeft: `3.5px solid ${EMOTION_META[voiceSettings.tone].accent}` }}
+                style={{ borderLeft: `3.5px solid ${EMOTION_META[companionMood].accent}` }}
               >
                 {renderInlineCaption(captionText)}
               </div>
+              {subMode === "free" && nudge && (
+                <div className="px-5 py-3 bg-[#fffaf0] border-t border-[#f0e4cd] space-y-2">
+                  <p className="text-[12.5px] text-[#6d4b18] leading-relaxed">{nudge.text}</p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanionMood(nudge.mood || "calm");
+                        if (nudge.annotation) setCodeAnnotation(nudge.annotation);
+                        showNotice(nudge.hintText);
+                        speakShortLine(nudge.hintText, nudge.mood || "calm");
+                        setNudge(null);
+                      }}
+                      className="rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] text-white px-3 py-1 text-[11.5px] font-medium"
+                    >
+                      给个小提示
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNudge(null);
+                        setProactiveEnabled(false);
+                        setCompanionMood("warm");
+                        showNotice("好咧，已切安静陪写；需要我再点右下「主动提醒」。");
+                      }}
+                      className="rounded-full bg-[#f3ede1] hover:bg-[#e8e0cf] text-[#6a5d47] px-3 py-1 text-[11.5px]"
+                    >
+                      先别管我
+                    </button>
+                  </div>
+                </div>
+              )}
               {(listening || handsFree) && (
                 <div className="px-4 py-2 bg-[#f0f9fb] border-t border-[#d8eef2] flex items-center gap-2 text-[12px] text-[#0f6b79]">
                   <span
@@ -918,6 +1289,80 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            {/* 手把手推导快捷选项与「明白了继续」按钮 */}
+            {subMode === "guided" && !isEmpty && (
+              <div className="flex flex-wrap items-center gap-2">
+                {guideState?.understood ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={streaming}
+                      onClick={() =>
+                        void speakAndStream({
+                          session: activeSession,
+                          prompt: "这一小步我明白了，接着带我走下一步吧！",
+                          visibleText: "这步明白了，继续",
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1b6fc2] hover:bg-[#145ca3] text-white text-[13px] font-medium shadow-[0_10px_22px_-10px_rgba(27,111,194,0.65)] transition-all active:scale-[0.98] disabled:opacity-50"
+                    >
+                      这步明白了，继续
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={streaming}
+                      onClick={() =>
+                        void speakAndStream({
+                          session: activeSession,
+                          prompt: "等等，其实我还有点绕，再换个例子讲一遍这一步吧。",
+                          visibleText: "再讲一遍",
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white border border-[#e3ddd0] hover:border-[#1b6fc2] text-[12px] text-[#6d6253]"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                      再讲一遍
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {(guideState?.quick_choices ?? []).map((choice) => (
+                      <button
+                        key={choice}
+                        type="button"
+                        disabled={streaming}
+                        onClick={() =>
+                          void speakAndStream({
+                            session: activeSession,
+                            prompt: choice,
+                          })
+                        }
+                        className="px-3.5 py-1.5 rounded-full bg-white hover:bg-[#f2f7fd] border border-[#dfd9cc] hover:border-[#1b6fc2] text-[12.5px] font-medium text-[#243446] shadow-[0_3px_10px_-6px_rgba(30,40,50,0.16)] transition-all active:scale-[0.98] disabled:opacity-50"
+                      >
+                        {choice}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={streaming}
+                      onClick={() =>
+                        void speakAndStream({
+                          session: activeSession,
+                          prompt: "我有点绕没听懂，换个更接地气的生活例子再讲一遍吧。",
+                          visibleText: "有点绕，换个讲法",
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#fdf6ea] hover:bg-[#faecd3] border border-[#edd9b4] text-[12px] text-[#8a5e18] transition-colors disabled:opacity-50"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                      有点绕，换个讲法
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* 主交互：开口说话 + 连续连麦 */}
             <div className="flex items-center gap-2">
@@ -1016,6 +1461,9 @@ export default function App() {
                         prompt={prop.prompt}
                         starterNotes={prop.starter_notes}
                         streaming={streaming}
+                        onNotesChange={(val) => {
+                          notesDraftRef.current = val;
+                        }}
                         onSubmit={handleSubmitScratchpad}
                       />
                     ),
@@ -1036,6 +1484,11 @@ export default function App() {
                         task={prop.task}
                         fillHeight
                         streaming={streaming}
+                        annotation={codeAnnotation}
+                        onCodeChange={(next) => {
+                          codeDraftRef.current = next;
+                        }}
+                        onActivity={handleEditorActivity}
                         onSubmitCode={handleSubmitInlineCode}
                       />
                     ),
@@ -1187,42 +1640,84 @@ export default function App() {
             />
 
             {/* 底部仅留轻交互链接（4 种材料已全部停靠在右侧栏） */}
-            {!isEmpty && (
+            {(!isEmpty || Boolean(openProps.code_lab)) && (
               <div className="flex flex-wrap items-center justify-end gap-3 px-1 text-[12px] text-[#7a7060]">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void speakAndStream({
-                      session: activeSession,
-                      prompt: "歇口气，讲个跟刚才话题有关的小笑话或轻松家常吧。",
-                      visibleText: "讲个笑话歇口气",
-                    })
-                  }
-                  className="hover:text-[#1b6fc2]"
-                >
-                  讲个笑话
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void speakAndStream({
-                      session: activeSession,
-                      prompt: "给我出个小场景考考我刚才这点，别给答案。",
-                      visibleText: "考考我",
-                    })
-                  }
-                  className="hover:text-[#1b6fc2]"
-                >
-                  考考我
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRecapOpen(true)}
-                  className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
-                >
-                  <History className="w-3.5 h-3.5" />
-                  看一眼刚才
-                </button>
+                {Boolean(openProps.code_lab) && (
+                  <button
+                    type="button"
+                    disabled={checkingCode || streaming}
+                    onClick={() => void runProactiveCodeCheck(true)}
+                    className="inline-flex items-center gap-1 text-[#b86f18] hover:underline font-medium disabled:opacity-50"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    {checkingCode ? "正瞄代码…" : "看一眼代码"}
+                  </button>
+                )}
+                {subMode === "free" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProactiveEnabled((v) => {
+                        const next = !v;
+                        if (!next) {
+                          setNudge(null);
+                          if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+                          inspectAbortRef.current?.abort();
+                          showNotice("已切到安静陪写，停笔不再主动提醒。");
+                        } else {
+                          showNotice("已开启主动提醒，停笔或连删时会轻声瞄一眼代码。");
+                        }
+                        return next;
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
+                  >
+                    {proactiveEnabled ? (
+                      <Bell className="w-3.5 h-3.5" />
+                    ) : (
+                      <BellOff className="w-3.5 h-3.5" />
+                    )}
+                    {proactiveEnabled ? "主动提醒" : "安静陪写"}
+                  </button>
+                )}
+                {!isEmpty && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void speakAndStream({
+                          session: activeSession,
+                          prompt: "歇口气，讲个跟刚才话题有关的小笑话或轻松家常吧。",
+                          visibleText: "讲个笑话歇口气",
+                        })
+                      }
+                      className="hover:text-[#1b6fc2]"
+                    >
+                      讲个笑话
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void speakAndStream({
+                          session: activeSession,
+                          prompt: "给我出个小场景考考我刚才这点，别给答案。",
+                          visibleText: "考考我",
+                        })
+                      }
+                      className="hover:text-[#1b6fc2]"
+                    >
+                      考考我
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRecapOpen(true)}
+                      className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      看一眼刚才
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </section>

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
 from src.interfaces.web.deps import get_teacher_agent
-from src.interfaces.web.schemas.chat import ChatRequest
+from src.interfaces.web.schemas.chat import ChatRequest, CodeInspectRequest, CodeInspectResponse
 from src.services.chat import ChatService
 
 router = APIRouter(prefix="/talk", tags=["Talk"])
@@ -30,11 +30,19 @@ async def chat(
     4.100s  A 回包   ──▶ 唤醒 A，返回给 A
     """
 
+    history_dicts = [item.model_dump() for item in req.history]
+
     async def event_generator() -> AsyncIterator[str]:
         async for item in agent.send_message(
             message=req.message,
             student_id=req.student_id,
             material_ids=req.material_ids,
+            mode=req.mode,
+            history=history_dicts,
+            current_code=req.current_code,
+            current_code_language=req.current_code_language,
+            current_code_task=req.current_code_task,
+            current_notes=req.current_notes,
         ):
             yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
 
@@ -47,3 +55,18 @@ async def chat(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/inspect-code", response_model=CodeInspectResponse)
+async def inspect_code(
+    req: CodeInspectRequest,
+    agent: ChatService = Depends(get_teacher_agent),
+) -> CodeInspectResponse:
+    """轻量检查学生当前代码，用于自由书桌停笔/连删时的主动提醒。"""
+    result = await agent.inspect_code(
+        req.code,
+        language=req.language,
+        task=req.task,
+        recent_context=req.recent_context,
+    )
+    return CodeInspectResponse(**result)

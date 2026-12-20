@@ -1,4 +1,11 @@
-import type { DeskActionPayload, StreamEvent, Student, UploadedMaterial } from "../types/desk";
+import type {
+  CodeInspectResult,
+  DeskActionPayload,
+  DeskSubMode,
+  StreamEvent,
+  Student,
+  UploadedMaterial,
+} from "../types/desk";
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ?? "";
 
@@ -112,10 +119,21 @@ function tryExtractDeskAction(raw: unknown): DeskActionPayload | null {
   return null;
 }
 
+export interface ChatHistoryPayload {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface StreamChatParams {
   message: string;
   studentId: number;
   materialIds: number[];
+  mode?: DeskSubMode;
+  history?: ChatHistoryPayload[];
+  currentCode?: string;
+  currentCodeLanguage?: string;
+  currentCodeTask?: string;
+  currentNotes?: string;
   onEvent: (event: StreamEvent) => void;
   signal?: AbortSignal;
 }
@@ -124,6 +142,12 @@ export async function streamChat({
   message,
   studentId,
   materialIds,
+  mode,
+  history,
+  currentCode,
+  currentCodeLanguage,
+  currentCodeTask,
+  currentNotes,
   onEvent,
   signal,
 }: StreamChatParams): Promise<void> {
@@ -134,6 +158,12 @@ export async function streamChat({
       message,
       student_id: studentId,
       material_ids: materialIds,
+      mode: mode ?? null,
+      history: history ?? [],
+      current_code: currentCode ?? "",
+      current_code_language: currentCodeLanguage ?? "python",
+      current_code_task: currentCodeTask ?? "",
+      current_notes: currentNotes ?? "",
     }),
     signal,
   });
@@ -190,6 +220,28 @@ export async function streamChat({
   }
 }
 
+export async function inspectCode(params: {
+  code: string;
+  language: string;
+  task?: string;
+  recentContext?: string;
+  signal?: AbortSignal;
+}): Promise<CodeInspectResult> {
+  const res = await fetch(apiUrl("/talk/inspect-code"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      code: params.code,
+      language: params.language,
+      task: params.task ?? "",
+      recent_context: params.recentContext ?? "",
+    }),
+    signal: params.signal,
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return (await res.json()) as CodeInspectResult;
+}
+
 export function formatShortTime(iso: string): string {
   if (!iso) return "";
   const dt = new Date(iso);
@@ -224,6 +276,10 @@ export function humanizeToolName(toolName: string): string {
       return "画了一张图解";
     case "open_reference":
       return "翻开了对应原文";
+    case "annotate_code":
+      return "圈出了代码关键行";
+    case "set_guide_state":
+      return "同步了推导进度";
     case "update_lesson_progress":
       return "更新了学习进度";
     default:
