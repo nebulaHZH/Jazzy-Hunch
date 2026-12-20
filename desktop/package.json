@@ -1,0 +1,15 @@
+{
+  "name": "jazzy-hunch-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Jazzy-Hunch 小灵陪伴手账桌面端（Electron + Edge App 双模式）",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "edge": "node edge-app.cjs",
+    "build:web": "npm --prefix ../frontend run build"
+  },
+  "devDependencies": {
+    "electron": "31.7.7"
+  }
+}
