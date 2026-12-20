@@ -95,6 +95,7 @@ async function createMainWindow() {
     minHeight: 640,
     backgroundColor: "#faf8f4",
     title: "Jazzy-Hunch · 小灵陪伴手账",
+    icon: path.join(__dirname, "icon.ico"),
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -127,6 +128,9 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
+  if (process.platform === "win32") {
+    app.setAppUserModelId("com.jazzyhunch.desktop");
+  }
   app.on("second-instance", () => {
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
