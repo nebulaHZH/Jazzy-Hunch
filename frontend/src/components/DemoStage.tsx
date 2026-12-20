@@ -9,7 +9,6 @@ import {
   Code2,
   GitBranch,
   HelpCircle,
-  LayoutGrid,
   PenTool,
   RotateCcw,
   Sparkles,
@@ -35,6 +34,9 @@ import { CompanionOrb, EMOTION_META, renderInlineCaption, type OrbMood } from ".
 import {
   DeskBoard,
   arrangeDeskRects,
+  ensureWindowRect,
+  syncWindowRects,
+  type DeskRailEntry,
   type DeskRect,
   type DeskWindowItem,
 } from "./DeskBoard";
@@ -153,8 +155,10 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
 
   const setDeskPropsAndLayout = useCallback((nextProps: DeskToolKind[]) => {
     const ordered = orderedIds(nextProps);
+    openPropsRef.current = ordered;
     setOpenProps(ordered);
-    setRects(arrangeDeskRects(ordered));
+    // 切换步骤或模式时保留所有已拖拽/缩放过的坐标与尺寸
+    setRects((prev) => syncWindowRects(prev, ordered));
   }, []);
 
   const bringPropOpen = useCallback((kind: DeskToolKind) => {
@@ -163,45 +167,35 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
     const next = exists ? prev : orderedIds([...prev, kind]);
     openPropsRef.current = next;
     if (!exists) setOpenProps(next);
-    setRects((prevRects) => {
-      if (exists && prevRects[kind]) {
-        const maxZ = Math.max(1, ...Object.values(prevRects).map((r) => r.z));
-        return {
-          ...prevRects,
-          [kind]: { ...prevRects[kind], minimized: false, z: maxZ + 1 },
-        };
-      }
-      return arrangeDeskRects(next);
-    });
+    setRects((prevRects) => ensureWindowRect(prevRects, kind));
   }, []);
 
   const toggleProp = useCallback(
     (kind: DeskToolKind) => {
-      if (openProps.includes(kind)) {
+      if (openProps.includes(kind) && !rects[kind]?.minimized) {
         setRects((prevRects) => {
           const cur = prevRects[kind];
           if (!cur) return prevRects;
-          const maxZ = Math.max(1, ...Object.values(prevRects).map((r) => r.z));
-          return {
-            ...prevRects,
-            [kind]: { ...cur, minimized: !cur.minimized, z: cur.minimized ? maxZ + 1 : cur.z },
-          };
+          return { ...prevRects, [kind]: { ...cur, minimized: true } };
         });
         return;
       }
-      const next = orderedIds([...openProps, kind]);
-      setOpenProps(next);
-      setRects(arrangeDeskRects(next));
+      bringPropOpen(kind);
     },
-    [openProps],
+    [bringPropOpen, openProps, rects],
   );
 
   const closeProp = useCallback((kind: DeskToolKind) => {
-    setOpenProps((prev) => prev.filter((k) => k !== kind));
+    setOpenProps((prev) => {
+      const next = prev.filter((k) => k !== kind);
+      openPropsRef.current = next;
+      return next;
+    });
+    // 保留该材料的坐标与尺寸，下次点击仍回到原位置
     setRects((prev) => {
-      const copy = { ...prev };
-      delete copy[kind];
-      return copy;
+      const cur = prev[kind];
+      if (!cur) return prev;
+      return { ...prev, [kind]: { ...cur, minimized: true } };
     });
   }, []);
 
@@ -431,8 +425,10 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
     if (subMode === "guided") {
       setCompletedSteps([]);
       enterGuidedStep(0, false);
+      setRects(arrangeDeskRects(orderedIds(GUIDED_STEPS[0].props)));
     } else {
       setDeskPropsAndLayout(["diagram", "code_lab"]);
+      setRects(arrangeDeskRects(["diagram", "code_lab"]));
       setCodeSeed(DEMO_INITIAL_CODE);
       setCode(DEMO_INITIAL_CODE);
       setNotes(DEMO_INITIAL_NOTES);
@@ -613,6 +609,22 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
     ],
   );
 
+  const railItems: DeskRailEntry[] = useMemo(
+    () =>
+      PROP_META.map(({ kind, label, icon: Icon }) => {
+        const isOpen = openProps.includes(kind);
+        const isMin = isOpen && Boolean(rects[kind]?.minimized);
+        return {
+          id: kind,
+          label,
+          icon: <Icon className="w-4 h-4" />,
+          status: isOpen ? (isMin ? "minimized" : "open") : "closed",
+          onClick: () => toggleProp(kind),
+        };
+      }),
+    [openProps, rects, toggleProp],
+  );
+
   return (
     <main
       className="relative flex-1 w-full flex flex-col overflow-x-hidden"
@@ -680,7 +692,7 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
           </div>
         ) : (
           <span className="text-[11.5px] text-[#837766]">
-            抓标题拖动 · 右下角缩放 · 点“—”缩回桌边托盘
+            抓标题拖动 · 右下角缩放 · 点“—”缩回右侧材料栏
           </span>
         )}
 
@@ -884,11 +896,13 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
           </div>
         </aside>
 
-        {/* 右侧：四种材料均可自由拖动、缩放、层叠、最小化收起到托盘 */}
+        {/* 右侧：四种材料停靠在右侧栏，展开后可自由拖动、缩放、层叠并记住位置 */}
         <section className="flex-1 min-w-0 w-full space-y-3">
           <DeskBoard
             items={deskItems}
             rects={rects}
+            railItems={railItems}
+            onTidy={tidyDesk}
             onChangeRects={setRects}
             onCloseItem={(id) => closeProp(id as DeskToolKind)}
             onMinimizeItem={(id) => minimizeProp(id as DeskToolKind)}
@@ -897,138 +911,84 @@ export function DemoStage({ voiceSettings, onNotice }: DemoStageProps) {
                 <div className="space-y-1.5 max-w-[380px]">
                   <p className="text-[14.5px] font-medium text-[#3b3429]">自由书桌先给你留着</p>
                   <p className="text-[12.5px] leading-relaxed text-[#827868]">
-                    先和左边的小灵聊通这一小步，或者点下方把四种材料同时摊开，按顶部随意拖动、右下角调大小、点“—”缩小停靠。
+                    先和左边的小灵聊通这一小步，或者点<strong>右侧材料栏</strong>
+                    把代码框、草稿纸、示意图或参考原文摊开；拖到哪儿、缩多大都会记住。
                   </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {PROP_META.map(({ kind, label, icon: Icon }) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => toggleProp(kind)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-[#f2f7fd] border border-[#e3ddd0] hover:border-[#1b6fc2] text-[12.5px] text-[#3a4654] transition-colors"
-                    >
-                      <Icon className="w-3.5 h-3.5 text-[#1b6fc2]" />
-                      摊开{label}
-                    </button>
-                  ))}
                 </div>
               </div>
             }
           />
 
-          {/* 桌边托盘：4 种材料状态一目了然（已展开 / 已缩小 / 未打开） + 一键整理 */}
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 text-[12px] text-[#7a7060]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {PROP_META.map(({ kind, label, icon: Icon }) => {
-                const isOpen = openProps.includes(kind);
-                const isMin = isOpen && Boolean(rects[kind]?.minimized);
-                return (
-                  <button
-                    key={kind}
-                    type="button"
-                    onClick={() => toggleProp(kind)}
-                    title={
-                      isMin ? "点击恢复展开" : isOpen ? "点击缩小到托盘" : "点击摊开到书桌"
-                    }
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-all border ${
-                      isOpen && !isMin
-                        ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
-                        : isMin
-                          ? "bg-[#fff6e3] border-[#eed7a9] text-[#8c6018]"
-                          : "bg-white/70 border-[#e5dfd3] hover:border-[#1b6fc2]/50 text-[#5d5446]"
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    {label}
-                    {isMin && <span className="text-[10px] opacity-85">已缩小</span>}
-                  </button>
-                );
-              })}
-
-              {openProps.some((k) => !rects[k]?.minimized) && (
+          {/* 底部仅留轻操作（4 种材料已全部停靠在右侧栏） */}
+          <div className="flex flex-wrap items-center justify-end gap-3 px-1 text-[12px] text-[#7a7060]">
+            {subMode === "free" ? (
+              <>
                 <button
                   type="button"
-                  onClick={tidyDesk}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full hover:bg-[#efebe2] text-[#6d6252]"
-                  title="把当前展开的材料自动排成整齐不重叠的布局"
+                  onClick={() => triggerFreeProactiveCheck(true)}
+                  className="inline-flex items-center gap-1 text-[#b86f18] hover:underline font-medium"
                 >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  一键整理
+                  <Sparkles className="w-3.5 h-3.5" />
+                  模拟卡壳提醒
                 </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              {subMode === "free" ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => triggerFreeProactiveCheck(true)}
-                    className="inline-flex items-center gap-1 text-[#b86f18] hover:underline font-medium"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    模拟卡壳提醒
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !quietMode;
-                      setQuietMode(next);
-                      if (next) {
-                        setNudge(null);
-                        setEmotion("warm");
-                        setCaption("切到安静陪写啦，你专心琢磨，需要再喊我。");
-                      } else {
-                        setEmotion("chat");
-                        setCaption("回到主动提醒模式，卡住超过几秒我就轻声点你一下。");
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
-                  >
-                    {quietMode ? (
-                      <BellOff className="w-3.5 h-3.5" />
-                    ) : (
-                      <Bell className="w-3.5 h-3.5" />
-                    )}
-                    {quietMode ? "安静陪写" : "主动提醒"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      bringPropOpen("code_lab");
-                      setCodeSeed(DEMO_FIXED_CODE);
-                      setCode(DEMO_FIXED_CODE);
-                      const check = inspectDemoCode(DEMO_FIXED_CODE);
-                      setAnnotation(check.annotation);
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !quietMode;
+                    setQuietMode(next);
+                    if (next) {
                       setNudge(null);
-                      setEmotion("excited");
-                      setCaption(check.hintText);
-                      speakWithTone(check.hintText, "excited");
-                    }}
-                    className="hover:text-[#0b7a55]"
-                  >
-                    一键改对
-                  </button>
-                </>
-              ) : (
+                      setEmotion("warm");
+                      setCaption("切到安静陪写啦，你专心琢磨，需要再喊我。");
+                    } else {
+                      setEmotion("chat");
+                      setCaption("回到主动提醒模式，卡住超过几秒我就轻声点你一下。");
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
+                >
+                  {quietMode ? (
+                    <BellOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <Bell className="w-3.5 h-3.5" />
+                  )}
+                  {quietMode ? "安静陪写" : "主动提醒"}
+                </button>
                 <button
                   type="button"
-                  onClick={() => handleGuidedReply("讲个笑话")}
-                  className="hover:text-[#1b6fc2]"
+                  onClick={() => {
+                    bringPropOpen("code_lab");
+                    setCodeSeed(DEMO_FIXED_CODE);
+                    setCode(DEMO_FIXED_CODE);
+                    const check = inspectDemoCode(DEMO_FIXED_CODE);
+                    setAnnotation(check.annotation);
+                    setNudge(null);
+                    setEmotion("excited");
+                    setCaption(check.hintText);
+                    speakWithTone(check.hintText, "excited");
+                  }}
+                  className="hover:text-[#0b7a55]"
                 >
-                  讲个笑话歇口气
+                  一键改对
                 </button>
-              )}
+              </>
+            ) : (
               <button
                 type="button"
-                onClick={handleResetDemo}
-                className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
+                onClick={() => handleGuidedReply("讲个笑话")}
+                className="hover:text-[#1b6fc2]"
               >
-                <RotateCcw className="w-3 h-3" />
-                重置
+                讲个笑话歇口气
               </button>
-            </div>
+            )}
+            <button
+              type="button"
+              onClick={handleResetDemo}
+              className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
+            >
+              <RotateCcw className="w-3 h-3" />
+              重置
+            </button>
           </div>
         </section>
       </div>

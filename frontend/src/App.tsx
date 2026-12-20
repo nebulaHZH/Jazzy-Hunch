@@ -5,7 +5,6 @@ import {
   FileText,
   GitBranch,
   History,
-  LayoutGrid,
   Library,
   Mic,
   MicOff,
@@ -24,6 +23,8 @@ import { DemoStage } from "./components/DemoStage";
 import {
   DeskBoard,
   arrangeDeskRects,
+  ensureWindowRect,
+  type DeskRailEntry,
   type DeskRect,
   type DeskWindowItem,
 } from "./components/DeskBoard";
@@ -239,38 +240,38 @@ export default function App() {
   const openPropPanel = useCallback((payload: DeskActionPayload) => {
     const kind = payload.desk_action;
     const prev = openPropsRef.current;
-    const exists = Boolean(prev[kind]);
     const next = { ...prev, [kind]: payload };
     openPropsRef.current = next;
-    const ids = orderKinds(Object.keys(next) as DeskToolKind[]);
     setOpenProps(next);
-    setDeskRects((prevRects) => {
-      if (exists && prevRects[kind]) {
-        const maxZ = Math.max(1, ...Object.values(prevRects).map((r) => r.z));
-        return {
-          ...prevRects,
-          [kind]: { ...prevRects[kind], minimized: false, z: maxZ + 1 },
-        };
-      }
-      return arrangeDeskRects(ids);
-    });
+    // 绝不重置其他已拖放/缩放好的窗口位置与大小
+    setDeskRects((prevRects) => ensureWindowRect(prevRects, kind));
   }, []);
 
   const clearDeskProps = useCallback(() => {
     setOpenProps({});
-    setDeskRects({});
+    openPropsRef.current = {};
+    // 切换会话时仅隐藏当前已开内容，不清空各材料位置记忆
+    setDeskRects((prev) => {
+      const next: Record<string, DeskRect> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        next[k] = { ...v, minimized: true };
+      }
+      return next;
+    });
   }, []);
 
   const closePropPanel = useCallback((kind: DeskToolKind) => {
     setOpenProps((prev) => {
       const copy = { ...prev };
       delete copy[kind];
+      openPropsRef.current = copy;
       return copy;
     });
+    // 保留该材料的坐标与尺寸，下次点击再展开仍回到老位置
     setDeskRects((prev) => {
-      const copy = { ...prev };
-      delete copy[kind];
-      return copy;
+      const cur = prev[kind];
+      if (!cur) return prev;
+      return { ...prev, [kind]: { ...cur, minimized: true } };
     });
   }, []);
 
@@ -284,21 +285,17 @@ export default function App() {
 
   const togglePropPanel = useCallback(
     (kind: DeskToolKind, fallbackPayload: DeskActionPayload) => {
-      if (openProps[kind]) {
+      if (openProps[kind] && !deskRects[kind]?.minimized) {
         setDeskRects((prev) => {
           const cur = prev[kind];
           if (!cur) return prev;
-          const maxZ = Math.max(1, ...Object.values(prev).map((r) => r.z));
-          return {
-            ...prev,
-            [kind]: { ...cur, minimized: !cur.minimized, z: cur.minimized ? maxZ + 1 : cur.z },
-          };
+          return { ...prev, [kind]: { ...cur, minimized: true } };
         });
       } else {
-        openPropPanel(fallbackPayload);
+        openPropPanel(openProps[kind] ?? fallbackPayload);
       }
     },
-    [openPropPanel, openProps],
+    [deskRects, openPropPanel, openProps],
   );
 
   const tidyDeskPanels = useCallback(() => {
@@ -1047,6 +1044,69 @@ export default function App() {
                 };
               })}
               rects={deskRects}
+              railItems={(
+                [
+                  {
+                    kind: "code_lab" as DeskToolKind,
+                    label: "代码框",
+                    icon: Code2,
+                    fallback: {
+                      desk_action: "code_lab" as const,
+                      title: "练习写代码",
+                      language: "python",
+                      task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
+                      starter_code: "",
+                    },
+                  },
+                  {
+                    kind: "scratchpad" as DeskToolKind,
+                    label: "草稿纸",
+                    icon: PenTool,
+                    fallback: {
+                      desk_action: "scratchpad" as const,
+                      title: "随手草稿纸",
+                      prompt: "写推导或切「画草图」涂画，弄完递给小灵看。",
+                      starter_notes: "",
+                    },
+                  },
+                  {
+                    kind: "diagram" as DeskToolKind,
+                    label: "示意图",
+                    icon: GitBranch,
+                    fallback: {
+                      desk_action: "diagram" as const,
+                      title: "随手示意图",
+                      mermaid_code: "flowchart LR\n  A[\"想法\"] --> B[\"草稿\"] --> C[\"代码\"]",
+                      caption: "让小灵画图时会自动更新到这里。",
+                    },
+                  },
+                  {
+                    kind: "reference" as DeskToolKind,
+                    label: "参考原文",
+                    icon: FileText,
+                    fallback: {
+                      desk_action: "reference" as const,
+                      material_id: materials[0]?.material_id ?? 0,
+                      filename: materials[0]?.filename ?? "暂未上传资料",
+                      excerpt:
+                        materials.length === 0
+                          ? "先在书架上传一份资料，就能摊在这里对着看。"
+                          : undefined,
+                    },
+                  },
+                ]
+              ).map(({ kind, label, icon: Icon, fallback }): DeskRailEntry => {
+                const isOpen = Boolean(openProps[kind]);
+                const isMin = isOpen && Boolean(deskRects[kind]?.minimized);
+                return {
+                  id: kind,
+                  label,
+                  icon: <Icon className="w-4 h-4" />,
+                  status: isOpen ? (isMin ? "minimized" : "open") : "closed",
+                  onClick: () => togglePropPanel(kind, fallback),
+                };
+              })}
+              onTidy={tidyDeskPanels}
               onChangeRects={setDeskRects}
               onCloseItem={(id) => closePropPanel(id as DeskToolKind)}
               onMinimizeItem={(id) => minimizePropPanel(id as DeskToolKind)}
@@ -1058,8 +1118,8 @@ export default function App() {
                     </p>
                     <p className="text-[12.5px] leading-relaxed text-[#827868]">
                       {isEmpty
-                        ? "递份资料开聊，或者把代码框、草稿纸、示意图摊在桌上随意拖动、缩放和停靠。"
-                        : "继续跟左边的小灵聊，或者随时点下面把材料掀回桌面。"}
+                        ? "点右侧材料栏随时摊开代码框、草稿纸、示意图或参考原文；拖到哪儿、缩多大都会记住。"
+                        : "继续跟左边的小灵聊，或者随时点右侧栏把材料掀回桌面。"}
                     </p>
                   </div>
                   {isEmpty && (
@@ -1086,170 +1146,49 @@ export default function App() {
                       ))}
                     </div>
                   )}
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openPropPanel({
-                          desk_action: "code_lab",
-                          title: "练习写代码",
-                          language: "python",
-                          task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
-                          starter_code: "",
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
-                    >
-                      <Code2 className="w-3.5 h-3.5 text-[#1b6fc2]" />
-                      打开代码编辑器
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openPropPanel({
-                          desk_action: "scratchpad",
-                          title: "随手草稿纸",
-                          prompt: "写推导或切「画草图」涂画，弄完递给小灵看。",
-                          starter_notes: "",
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#e3ddd2] hover:border-[#1b6fc2] text-[12.5px] text-[#35404d]"
-                    >
-                      <PenTool className="w-3.5 h-3.5 text-[#1b6fc2]" />
-                      要张草稿纸
-                    </button>
-                  </div>
                 </div>
               }
             />
 
-            {/* 书桌底部托盘：四种材料状态 + 一键整理 + 轻松交互 */}
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1 text-[12px] text-[#7a7060]">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    {
-                      kind: "code_lab" as DeskToolKind,
-                      label: "代码框",
-                      icon: Code2,
-                      fallback: {
-                        desk_action: "code_lab" as const,
-                        title: "练习写代码",
-                        language: "python",
-                        task: "输入字母或 . 自动弹出函数提示；写完点「写好了，你看看」或按 Ctrl+Enter。",
-                        starter_code: "",
-                      },
-                    },
-                    {
-                      kind: "scratchpad" as DeskToolKind,
-                      label: "草稿纸",
-                      icon: PenTool,
-                      fallback: {
-                        desk_action: "scratchpad" as const,
-                        title: "随手草稿纸",
-                        prompt: "写推导或切「画草图」涂画，弄完递给小灵看。",
-                        starter_notes: "",
-                      },
-                    },
-                    {
-                      kind: "diagram" as DeskToolKind,
-                      label: "示意图",
-                      icon: GitBranch,
-                      fallback: {
-                        desk_action: "diagram" as const,
-                        title: "随手示意图",
-                        mermaid_code: "flowchart LR\n  A[\"想法\"] --> B[\"草稿\"] --> C[\"代码\"]",
-                        caption: "让小灵画图时会自动更新到这里。",
-                      },
-                    },
-                    {
-                      kind: "reference" as DeskToolKind,
-                      label: "参考原文",
-                      icon: FileText,
-                      fallback: {
-                        desk_action: "reference" as const,
-                        material_id: materials[0]?.material_id ?? 0,
-                        filename: materials[0]?.filename ?? "暂未上传资料",
-                        excerpt: materials.length === 0 ? "先在书架上传一份资料，就能摊在这里对着看。" : undefined,
-                      },
-                    },
-                  ]
-                ).map(({ kind, label, icon: Icon, fallback }) => {
-                  const isOpen = Boolean(openProps[kind]);
-                  const isMin = isOpen && Boolean(deskRects[kind]?.minimized);
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => togglePropPanel(kind, fallback)}
-                      title={isMin ? "点击恢复展开" : isOpen ? "点击缩小到托盘" : "点击摊开到书桌"}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-all border ${
-                        isOpen && !isMin
-                          ? "bg-[#eaf3fc] border-[#c4def7] text-[#145ca3] font-medium"
-                          : isMin
-                            ? "bg-[#fff6e3] border-[#eed7a9] text-[#8c6018]"
-                            : "bg-white/70 border-[#e5dfd3] hover:border-[#1b6fc2]/50 text-[#5d5446]"
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      {label}
-                      {isMin && <span className="text-[10px] opacity-85">已缩小</span>}
-                    </button>
-                  );
-                })}
-
-                {(Object.keys(openProps) as DeskToolKind[]).some((k) => !deskRects[k]?.minimized) && (
-                  <button
-                    type="button"
-                    onClick={tidyDeskPanels}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full hover:bg-[#efebe2] text-[#6d6252]"
-                    title="把展开的材料自动排成整齐不重叠的布局"
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    一键整理
-                  </button>
-                )}
+            {/* 底部仅留轻交互链接（4 种材料已全部停靠在右侧栏） */}
+            {!isEmpty && (
+              <div className="flex flex-wrap items-center justify-end gap-3 px-1 text-[12px] text-[#7a7060]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void speakAndStream({
+                      session: activeSession,
+                      prompt: "歇口气，讲个跟刚才话题有关的小笑话或轻松家常吧。",
+                      visibleText: "讲个笑话歇口气",
+                    })
+                  }
+                  className="hover:text-[#1b6fc2]"
+                >
+                  讲个笑话
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void speakAndStream({
+                      session: activeSession,
+                      prompt: "给我出个小场景考考我刚才这点，别给答案。",
+                      visibleText: "考考我",
+                    })
+                  }
+                  className="hover:text-[#1b6fc2]"
+                >
+                  考考我
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecapOpen(true)}
+                  className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
+                >
+                  <History className="w-3.5 h-3.5" />
+                  看一眼刚才
+                </button>
               </div>
-
-              {!isEmpty && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void speakAndStream({
-                        session: activeSession,
-                        prompt: "歇口气，讲个跟刚才话题有关的小笑话或轻松家常吧。",
-                        visibleText: "讲个笑话歇口气",
-                      })
-                    }
-                    className="hover:text-[#1b6fc2]"
-                  >
-                    讲个笑话
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void speakAndStream({
-                        session: activeSession,
-                        prompt: "给我出个小场景考考我刚才这点，别给答案。",
-                        visibleText: "考考我",
-                      })
-                    }
-                    className="hover:text-[#1b6fc2]"
-                  >
-                    考考我
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRecapOpen(true)}
-                    className="inline-flex items-center gap-1 hover:text-[#1b6fc2]"
-                  >
-                    <History className="w-3.5 h-3.5" />
-                    看一眼刚才
-                  </button>
-                </div>
-              )}
-            </div>
+            )}
           </section>
         </div>
       </main>
